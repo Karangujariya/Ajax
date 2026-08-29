@@ -1,0 +1,6 @@
+{
+  "name": "ARGO 4000 - Heavy Machinery & Fleet ERP",
+  "description": "Comprehensive ERP suite for heavy machinery fleet assets, client rental contracts, HMR hour meters, fuel & diesel tankers, driver payroll, master cashbook ledger, EMIs, and Gemini AI fleet advisor.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
