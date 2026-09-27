@@ -1,5 +1,50 @@
 export type Language = 'en' | 'gu' | 'hi';
 
+export interface LocalizedText {
+  en?: string;
+  gu?: string;
+  hi?: string;
+}
+
+export interface PaymentFirestoreDoc {
+  id?: string;
+  receiptNumber?: string;
+  voucherNumber?: string;
+  date: string;
+  agreementRef?: string;
+  amount: number;
+  paymentMode: string;
+  accountCategory?: string;
+  narration: LocalizedText | string;
+  amountInWords?: LocalizedText | string;
+}
+
+export interface AgreementFirestoreDoc {
+  id?: string;
+  agreementNumber: string;
+  createdAt?: any;
+  status: 'active' | 'completed' | 'terminated' | string;
+  selectedLanguage?: Language;
+  clientDetails: {
+    clientId?: string;
+    name: string;
+    company?: string;
+    phone?: string;
+    gstin?: string;
+  };
+  assetSpecification: {
+    assetCode: string;
+    modelName: string;
+    category: string;
+  };
+  commercials: {
+    monthlyRent: number;
+    currency?: string;
+    paymentTerms?: string;
+  };
+}
+
+
 export type MachineStatus = 'active' | 'maintenance' | 'idle' | 'breakdown';
 
 export type MachineType = 
@@ -101,12 +146,16 @@ export interface MaintenanceJobCard {
   status: 'open' | 'in_progress' | 'completed' | string;
   technicianName: string;
   garageName?: string;
+  vendorName?: string;
+  vendorMobileNumber?: string;
   partsUsed: {
     partId?: string;
     partName: string;
     quantity: number;
     unitPrice?: number;
     total: number;
+    attachedLocation?: string;
+    partPhotoUrl?: string;
   }[];
   laborCost: number;
   totalCost: number;
@@ -196,9 +245,11 @@ export interface PayrollRecord {
   bonusAmount?: number;
   grossSalary?: number;
   advanceDeducted: number;
+  taxDeduction?: number;
   otherDeductions?: number;
   totalDeductions?: number;
   netSalaryPaid: number;
+  approvalStatus?: 'DRAFT' | 'APPROVED';
   paymentStatus: 'PAID' | 'UNPAID' | 'PARTIAL' | 'PENDING';
   paymentDate?: string;
   paymentMode?: 'Bank Transfer (NEFT/RTGS)' | 'Cash' | 'UPI' | 'Cheque' | string;
@@ -254,6 +305,8 @@ export interface ClientRentalContract {
   minimumGuaranteedHours?: number;
   fuelArrangement?: 'CLIENT_PROVIDED' | 'CONTRACTOR_PROVIDED' | 'Client Diesel (Dry Rental)' | 'Owner Diesel (Wet Rental)' | string;
   dieselScope?: 'Client Diesel (Dry Rental)' | 'Owner Diesel (Wet Rental)' | string;
+  paymentTermsDays?: number;
+  paymentTermsType?: 'advance' | 'credit' | 'immediate' | string;
   advanceReceived?: number;
   advanceDeposit?: number;
   totalBilledAmount: number;
@@ -337,6 +390,7 @@ export interface AssetLoanEMI {
   endDate?: string;
   nextEmiDueDate?: string;
   status: 'active' | 'closed';
+  interestType?: 'reducing' | 'flat';
   emiHistory?: EmiPaymentRecord[];
   voucherUrl?: string;
   voucherName?: string;
@@ -361,6 +415,91 @@ export interface PartnerEquity {
   netDividendShare?: number;
 }
 
+export interface ItemizedPartCost {
+  id: string;
+  partName: string;
+  quantity: number;
+  unitPrice: number;
+  total: number;
+}
+
+export interface ItemizedLaborCost {
+  id: string;
+  description: string;
+  technicianName?: string;
+  hours?: number;
+  rate?: number;
+  total: number;
+}
+
+export interface PartnerPaymentSplit {
+  id: string;
+  partnerId: string;
+  partnerName: string;
+  allocatedPercent: number; // e.g. 60%
+  allocatedAmount: number; // e.g. 72000
+  settledAmount: number; // e.g. 72000 or 0
+  settlementStatus: 'PENDING' | 'PARTIAL' | 'SETTLED';
+  settlementDate?: string; // Date when partner paid their portion
+  paymentMethod?: 'UPI' | 'Cash' | 'Bank Transfer (NEFT/RTGS)' | 'Cheque' | string;
+  referenceNo?: string; // UTR or receipt reference
+  receiptUrl?: string; // Uploaded receipt proof
+  receiptName?: string;
+  receiptType?: string;
+  receiptSize?: number;
+  notes?: string;
+}
+
+export interface PartnerMaintenanceExpense {
+  id: string;
+  voucherNumber: string; // e.g. PMX-2026-001 or "01"
+  date: string; // Specific transaction date
+  machineId: string;
+  machineCode: string;
+  machineName?: string;
+  vendorName?: string;
+  category: 'Major Overhaul' | 'Preventive Maintenance' | 'Engine Repair' | 'Hydraulic System' | 'Tyres & Wear' | 'Routine Service' | string;
+  description: string;
+  
+  // Specific single item fields (as in Specialized Asset Partnership Ledger)
+  quantity?: number; // e.g. 2
+  pricePerUnit?: number; // e.g. 25000
+  laborCost?: number; // e.g. 0
+  transportCost?: number; // e.g. 0
+  totalCost?: number; // e.g. 50000
+
+  // Itemized costs
+  parts: ItemizedPartCost[];
+  labor: ItemizedLaborCost[];
+  totalPartsCost: number;
+  totalLaborCost: number;
+  grandTotal: number;
+
+  // Split-payment tracking across partners
+  splits: PartnerPaymentSplit[];
+  totalSettledAmount: number;
+  remainingPendingAmount: number;
+  overallSettlementStatus: 'PENDING' | 'PARTIAL' | 'SETTLED';
+
+  // Upfront funding & mutual settlement tracking (e.g. Karan funded ₹50k, Jayeshbhai owes ₹25k)
+  fundedByPartnerId?: string;
+  fundedByPartnerName?: string;
+  dueFromPartnerId?: string;
+  dueFromPartnerName?: string;
+  amountOwed?: number;
+
+  // Vendor payment & Workshop receipt
+  vendorPaymentMethod?: 'UPI' | 'Cash' | 'Bank Transfer (NEFT/RTGS)' | 'Cheque' | string;
+  vendorPaymentRef?: string;
+  voucherUrl?: string; // Main workshop bill / receipt
+  voucherName?: string;
+  voucherType?: string;
+  voucherSize?: number;
+
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export type LedgerScope = 
   | 'ALL'
   | 'MACHINES'
@@ -371,7 +510,15 @@ export type LedgerScope =
   | 'LOANS'
   | 'PARTNERS'
   | 'CASH_BANK'
-  | 'GST_TAX';
+  | 'GST_TAX'
+  | 'RECONCILIATION';
+
+export interface TransactionLineItem {
+  id: string;
+  description: string;
+  amount: number;
+  type: 'DEBIT' | 'CREDIT';
+}
 
 export interface LedgerTransaction {
   id: string;
@@ -385,6 +532,9 @@ export interface LedgerTransaction {
     | 'Operator & Driver Wages'
     | 'Asset Loan EMI'
     | 'Machinery Loan EMI'
+    | 'Transportation & Logistics'
+    | 'Equipment Mobilization & Freight'
+    | 'Yard & Equipment Rent'
     | 'RTO Taxes & Insurance'
     | 'Site Travel & Food'
     | 'Lubricants & Consumables'
@@ -402,7 +552,10 @@ export interface LedgerTransaction {
   paymentMode: 'Cash' | 'Bank Transfer (NEFT/RTGS)' | 'UPI' | 'Cheque' | string;
   referenceNo?: string;
   narration: string;
+  amountInWords?: string;
   isVerified: boolean;
+  bankReconciled?: boolean;
+  lineItems?: TransactionLineItem[];
   gstAmount?: number;
   gstRate?: number;
   voucherUrl?: string;
@@ -452,10 +605,19 @@ export interface EmiPaymentRecord {
   installmentNo?: number;
   totalInstallments?: number;
   remarks?: string;
+  status?: 'DRAFT' | 'APPROVED';
   voucherUrl?: string;
   voucherName?: string;
   voucherType?: string;
   voucherSize?: number;
+}
+
+export interface TaxSlab {
+  id: string;
+  minSalary: number;
+  maxSalary: number | null;
+  deductionAmount: number;
+  isPercentage: boolean;
 }
 
 export interface CompanySettings {
@@ -480,6 +642,17 @@ export interface CompanySettings {
   watermarkEnabled?: boolean;
   watermarkOpacity?: number; // 0.05 to 0.2
   customAliases?: CustomAliases;
+  theme?: 'light' | 'dark' | 'system';
+  syncThemeToCloud?: boolean;
+  language?: Language;
+  firebaseBackupEnabled?: boolean;
+  lastBackupDate?: string;
+  taxSlabs?: TaxSlab[];
+}
+
+export interface AssetCategoryBudget {
+  category: string;
+  monthlyLimit: number;
 }
 
 export interface ERPState {
@@ -500,5 +673,7 @@ export interface ERPState {
   loans: AssetLoanEMI[];
   emiHistory?: EmiPaymentRecord[];
   partners: PartnerEquity[];
+  partnerMaintenanceExpenses?: PartnerMaintenanceExpense[];
   ledger: LedgerTransaction[];
+  budgets?: AssetCategoryBudget[];
 }

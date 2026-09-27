@@ -1,1 +1,794 @@
 @import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme {
+  --font-sans: 'Poppins', sans-serif;
+  --font-display: 'Poppins', sans-serif;
+}
+
+@layer base {
+  html {
+    background-color: #ffffff;
+    overflow-x: hidden;
+    max-width: 100vw;
+    width: 100%;
+  }
+
+  html.dark {
+    background-color: #0f172a;
+    color: #f8fafc;
+  }
+  
+  body {
+    overflow-x: hidden;
+    max-width: 100vw;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+    overscroll-behavior-y: none;
+  }
+
+  button, a, input, select, textarea {
+    touch-action: manipulation;
+  }
+
+  #root {
+    overflow-x: hidden;
+    max-width: 100vw;
+    width: 100%;
+    min-height: 100vh;
+  }
+  
+  /* Standard dark mode transition */
+  html {
+    transition: background-color 0.3s ease, color 0.3s ease;
+  }
+}
+
+/* ==========================================================================
+   A4 SHEET SCREEN PREVIEW & STYLES
+   ========================================================================== */
+.a4-paper-sheet {
+  width: 210mm;
+  min-height: 297mm;
+  background: #ffffff;
+  box-shadow: 0 25px 60px -15px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(0, 0, 0, 0.08);
+  margin-left: auto;
+  margin-right: auto;
+  box-sizing: border-box;
+}
+
+@media (max-width: 860px) {
+  .a4-paper-sheet {
+    width: 100%;
+    min-height: auto;
+  }
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-display);
+}
+
+/* ==========================================================================
+   DEDICATED NATIVE PRINT & 100% VECTOR "SAVE AS PDF" STYLESHEET
+   Ensures invoices, receipts, contracts, payslips & ledgers print with 
+   infinite vector sharpness, zero pixelation, and exact A4 margins.
+   ========================================================================== */
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 8mm 10mm 8mm 10mm;
+  }
+
+  /* Universal Print & Vector Optimization */
+  *,
+  *::before,
+  *::after {
+    box-shadow: none !important;
+    text-shadow: none !important;
+    filter: none !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    color-adjust: exact !important;
+    shape-rendering: geometricPrecision !important;
+    text-rendering: geometricPrecision !important;
+  }
+
+  html,
+  body {
+    background-color: #ffffff !important;
+    color: #000000 !important;
+    font-size: 10pt !important;
+    line-height: 1.35 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: auto !important;
+    overflow: visible !important;
+    position: static !important;
+  }
+
+  #root {
+    background-color: #ffffff !important;
+    overflow: visible !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: auto !important;
+    position: static !important;
+  }
+
+  /* Unclip application containers & scrolling divs for complete vector output */
+  .overflow-hidden,
+  .overflow-y-auto,
+  .overflow-x-auto,
+  .h-screen,
+  .max-h-\[90vh\],
+  .max-h-\[92vh\],
+  .max-h-\[94vh\],
+  .max-h-\[96vh\],
+  main,
+  div {
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+  }
+
+  /* Hide Application Shell, UI Toolbars, Dialog Backdrops & Navbars */
+  header:not(.print-include),
+  aside,
+  nav,
+  footer:not(.print-include),
+  .no-print,
+  [data-no-print="true"],
+  .sidebar,
+  .navbar,
+  .toast,
+  .backdrop-blur-md,
+  .backdrop-blur-sm,
+  input:not([type="checkbox"]),
+  select,
+  textarea {
+    display: none !important;
+  }
+
+  /* CRITICAL: Isolate letter/document sheet and hide background app workspace during print */
+  body:has(.fixed) main,
+  body:has([data-print-sheet="true"]) main:not(:has([data-print-sheet="true"])),
+  body:has(.a4-paper-sheet) main:not(:has(.a4-paper-sheet)),
+  #root > div > main:has(~ .fixed) {
+    display: none !important;
+  }
+
+  /* Ensure the active modal backdrop and content expands to full paper layout */
+  .printable-modal-root,
+  .fixed:has(.a4-paper-sheet),
+  .fixed:has([data-print-sheet="true"]),
+  #a4-receipt-modal,
+  #a4-invoice-modal,
+  #a4-contract-modal,
+  #a4-payslip-modal,
+  #a4-voucher-modal,
+  #a4-statement-modal {
+    position: static !important;
+    display: block !important;
+    background-color: #ffffff !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    min-height: auto !important;
+    overflow: visible !important;
+    box-shadow: none !important;
+  }
+
+  /* Ensure A4 printable sheets expand to 100% standard paper width without UI transforms */
+  .print-container,
+  .print-document-sheet,
+  .a4-paper-sheet,
+  [data-print-sheet="true"],
+  #receipt-sheet,
+  #invoice-sheet,
+  #contract-sheet,
+  #payslip-sheet,
+  #voucher-sheet,
+  #statement-sheet {
+    position: static !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-height: 0 !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    transform: none !important;
+  }
+
+  /* Reset any interactive on-screen zoom scales */
+  [style*="transform"] {
+    transform: none !important;
+  }
+
+  /* Page Break Controls & Layout Integrity */
+  .break-inside-avoid,
+  .print-avoid-break,
+  tr,
+  tbody,
+  .table-row,
+  .contract-clause,
+  .signature-block,
+  .qr-box,
+  .summary-card {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .page-break-before,
+  .print-break-before {
+    break-before: page !important;
+    page-break-before: always !important;
+  }
+
+  .page-break-after,
+  .print-break-after {
+    break-after: page !important;
+    page-break-after: always !important;
+  }
+
+  /* High contrast table borders for paper & vector PDF */
+  table {
+    border-collapse: collapse !important;
+    width: 100% !important;
+  }
+
+  table, th, td {
+    border-color: #0f172a !important;
+  }
+
+  /* Retain specific background fills for headers in paper mode */
+  .print-bg-slate-100 {
+    background-color: #f1f5f9 !important;
+  }
+  
+  .print-bg-slate-50 {
+    background-color: #f8fafc !important;
+  }
+
+  .print-bg-black {
+    background-color: #000000 !important;
+    color: #ffffff !important;
+  }
+}
+
+
+
+/* ==========================================================================
+   MODERN FLOATING COLLAPSIBLE SIDEBAR (Instagram Ref Design)
+   ========================================================================== */
+:root {
+  --blue: #3d7af5;
+  --page: #edf3ff;
+  --card: #ffffff;
+  --text: #22222b;
+  --muted: #a7a9b8;
+  --band: #f5f8ff;
+  --band-text: #2563eb;
+  --divider: #edeef2;
+  --surface: #f2f4f7;
+  --surface-hover: #eaeaec;
+  --pad: 24px;
+  --icon: 22px;
+  --row: 52px;
+  --avatar: 46px;
+  --sidebar-left: 40px;
+  --tooltip-bg: #22222b;
+  --tooltip-text: #ffffff;
+}
+
+html.dark, .dark {
+  --blue: #3d7af5;
+  --page: #090d16;
+  --card: #0f172a;
+  --text: #f8fafc;
+  --muted: #94a3b8;
+  --band: #1e293b;
+  --band-text: #60a5fa;
+  --divider: #1e293b;
+  --surface: #1e293b;
+  --surface-hover: #334155;
+  --tooltip-bg: #0f172a;
+  --tooltip-text: #ffffff;
+}
+
+.sidebar {
+  position: relative;
+  height: calc(100vh - 28px);
+  margin: 14px 0 14px 14px;
+  width: 280px;
+  overflow: hidden;
+  border-radius: 24px;
+  background: var(--card);
+  border: 1px solid var(--divider);
+  box-shadow: 0 12px 36px -8px rgba(0, 0, 0, 0.08), 0 2px 6px 0 rgba(0, 0, 0, 0.02);
+  transition:
+    width 0.35s cubic-bezier(0.4, 0, 0.2, 1),
+    background 0.3s ease,
+    box-shadow 0.3s ease,
+    border-color 0.3s ease;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  z-index: 40;
+}
+
+.sidebar.collapsed {
+  width: 70px;
+}
+
+.sidebar-inner {
+  display: flex;
+  flex-direction: column;
+  padding: 22px 0 18px 0;
+  height: 100%;
+  position: relative;
+  box-sizing: border-box;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 var(--pad);
+  margin-bottom: 14px;
+  color: var(--blue);
+  min-height: 48px;
+  transition: opacity 0.25s ease, visibility 0.25s ease;
+  cursor: pointer;
+  user-select: none;
+}
+
+.brand-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+}
+
+.brand-mark img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 9px;
+}
+
+.brand-name {
+  font-weight: 800;
+  font-size: 15px;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.sidebar.collapsed .brand {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.collapse-btn {
+  position: absolute;
+  top: 22px;
+  right: 16px;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 13px;
+  background: var(--surface);
+  color: var(--muted);
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  cursor: pointer;
+  border: none;
+  outline: none;
+  z-index: 20;
+}
+
+.collapse-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.sidebar.collapsed .collapse-btn {
+  right: 11px;
+}
+
+.divider {
+  border: none;
+  height: 1px;
+  background: var(--divider);
+  margin: 6px var(--pad) 16px var(--pad);
+  transition: margin 0.3s ease;
+}
+
+.sidebar.collapsed .divider {
+  margin: 6px 12px 16px 12px;
+}
+
+.profile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  margin-bottom: 16px;
+  cursor: pointer;
+  border-radius: 16px;
+  transition: background 0.2s ease;
+  user-select: none;
+}
+
+.profile:hover {
+  background: var(--surface);
+}
+
+.avatar {
+  flex: 0 0 auto;
+  width: var(--avatar);
+  height: var(--avatar);
+  border-radius: 50%;
+  border: 3px solid var(--card);
+  overflow: hidden;
+  background: var(--card);
+  box-shadow: 0 6px 16px rgba(31, 26, 74, 0.16);
+  transition: border-color 0.3s ease, background 0.3s ease;
+}
+
+.avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.profile-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.profile-name {
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-role {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
+}
+
+.sidebar.collapsed .profile {
+  padding: 0;
+  justify-content: center;
+}
+
+.sidebar.collapsed .profile-text {
+  display: none;
+}
+
+.nav {
+  position: relative;
+  flex: 1 1 auto;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.2) transparent;
+}
+
+.nav::-webkit-scrollbar {
+  width: 4px;
+}
+
+.nav::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.nav::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.2);
+  border-radius: 9999px;
+}
+
+.nav::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.4);
+}
+
+.nav li {
+  position: relative;
+}
+
+.nav button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  height: var(--row);
+  padding: 0 var(--pad);
+  background: transparent;
+  color: var(--muted);
+  transition:
+    background 0.25s ease,
+    color 0.25s ease;
+  cursor: pointer;
+  border: none;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+  z-index: 2;
+  outline: none;
+}
+
+.nav button .label {
+  flex: 1 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  letter-spacing: -0.01em;
+}
+
+.nav button:hover {
+  color: var(--text);
+}
+
+.nav button.active {
+  color: var(--band-text);
+  font-weight: 700;
+}
+
+.indicator {
+  position: absolute;
+  top: 0;
+  left: 8px;
+  right: 8px;
+  height: var(--row);
+  border-radius: 14px;
+  transform: translateY(calc(var(--active-row, 0) * var(--row)));
+  translate: 0 calc(var(--active-row, 0) * var(--row));
+  background: var(--band);
+  transition:
+    transform 0.35s cubic-bezier(0.34, 1.16, 0.42, 1),
+    translate 0.35s cubic-bezier(0.34, 1.16, 0.42, 1),
+    opacity 0.2s ease,
+    background 0.3s ease;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.indicator::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 0;
+  transform: translateY(-50%);
+  width: 4px;
+  height: 20px;
+  border-radius: 4px 0 0 4px;
+  background: var(--blue);
+}
+
+.sidebar.collapsed .indicator {
+  left: 11px;
+  right: 11px;
+  border-radius: 12px;
+}
+
+.sidebar.collapsed .indicator::after {
+  display: none !important;
+}
+
+.sidebar.collapsed .nav {
+  scrollbar-width: none;
+}
+
+.sidebar.collapsed .nav::-webkit-scrollbar {
+  display: none;
+}
+
+.sidebar.collapsed .label {
+  display: none !important;
+}
+
+.sidebar.collapsed .nav button {
+  padding: 0;
+  justify-content: center;
+}
+
+.sidebar .lucide {
+  flex: 0 0 auto;
+  width: var(--icon);
+  height: var(--icon);
+  stroke-width: 2;
+}
+
+.theme-toggle {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: calc(100% - 24px);
+  margin: 10px 12px 0 12px;
+  height: 48px;
+  padding: 0 14px;
+  background: var(--surface);
+  color: var(--muted);
+  border-radius: 16px;
+  transition: all 0.25s ease;
+  cursor: pointer;
+  border: none;
+  outline: none;
+  flex-shrink: 0;
+  z-index: 2;
+}
+
+.theme-toggle:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.theme-label {
+  flex: 1 1 auto;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.switch {
+  position: relative;
+  width: 40px;
+  height: 22px;
+  border-radius: 12px;
+  background: var(--muted);
+  transition: background 0.25s ease;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.switch.on {
+  background: var(--blue);
+}
+
+.switch span {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 0.25s cubic-bezier(0.34, 1.16, 0.42, 1);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.25);
+}
+
+.switch.on span {
+  transform: translateX(18px);
+}
+
+.sidebar .settings-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: calc(100% - 24px);
+  margin: 6px 12px 0 12px;
+  height: 44px;
+  padding: 0 14px;
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 14px;
+  transition: all 0.25s ease;
+  cursor: pointer;
+  border: none;
+  outline: none;
+  flex-shrink: 0;
+  z-index: 2;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sidebar .settings-btn:hover {
+  background: var(--surface-hover);
+  color: #ea580c;
+}
+
+.sidebar.collapsed .settings-btn {
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  justify-content: center;
+  margin: 6px auto 0 auto;
+  border-radius: 13px;
+}
+
+.sidebar.collapsed .settings-btn .label {
+  display: none !important;
+}
+
+.sidebar.collapsed .theme-toggle {
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  justify-content: center;
+  margin: 10px auto 0 auto;
+  border-radius: 13px;
+}
+
+.sidebar.collapsed .theme-label,
+.sidebar.collapsed .switch {
+  display: none !important;
+}
+
+/* Tooltips disabled */
+.sidebar.collapsed [data-tip]:hover::before,
+.sidebar.collapsed [data-tip]:hover::after {
+  display: none !important;
+}
+
+@layer utilities {
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom, 16px);
+  }
+  .pt-safe {
+    padding-top: env(safe-area-inset-top, 16px);
+  }
+}
+
+/* ==========================================================================
+   MOBILE SLIDE BAR / DRAWER KEYFRAME ANIMATIONS
+   ========================================================================== */
+@keyframes drawerSlideInLeft {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes drawerFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.drawer-slide-in {
+  animation: drawerSlideInLeft 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform;
+}
+
+.drawer-fade-in {
+  animation: drawerFadeIn 0.22s ease-out forwards;
+}

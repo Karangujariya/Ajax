@@ -1,8 +1,8 @@
 import express from 'express';
 import path from 'path';
 import dotenv from 'dotenv';
-import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
+import { GoogleGenAI, Type } from '@google/genai';
 
 dotenv.config();
 
@@ -11,13 +11,16 @@ const PORT = 3000;
 
 app.use(express.json({ limit: '20mb' }));
 
-// Lazy Google GenAI Client
-let genAIClient: GoogleGenAI | null = null;
-function getGenAI(): GoogleGenAI | null {
+// Lazy Gemini Client initialization to prevent crashes on startup if GEMINI_API_KEY is not immediately provided
+let aiClient: GoogleGenAI | null = null;
+
+function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return null;
-  if (!genAIClient) {
-    genAIClient = new GoogleGenAI({
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured. Please set the Gemini API Key in the Settings/Secrets panel.');
+  }
+  if (!aiClient) {
+    aiClient = new GoogleGenAI({
       apiKey,
       httpOptions: {
         headers: {
@@ -26,7 +29,7 @@ function getGenAI(): GoogleGenAI | null {
       },
     });
   }
-  return genAIClient;
+  return aiClient;
 }
 
 // API Health Check
@@ -34,56 +37,72 @@ app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', time: new Date().toISOString() });
 });
 
-// Gemini Fleet & Financial Advisor Endpoints
-const handleFleetAdvisor = async (req: express.Request, res: express.Response) => {
+app.post('/api/scan-receipt', async (req, res) => {
   try {
-    const { prompt, fleetSummary, erpContext, language } = req.body;
-    const ai = getGenAI();
-
-    if (!ai) {
-      const fallbackText = `[Offline Diagnostic Mode]\n• Fleet Assets: Monitoring active fleet machines & telemetry.\n• Diesel & HMR: Track L/hr to catch idling before diesel wastage exceeds budget.\n• Maintenance: Verify 250hr/500hr oil & filter replacements before heavy pouring schedules.\n• Receivables: Reconcile client invoices and advance deductions before disbursing monthly driver payroll.`;
-      return res.status(200).json({
-        fallback: true,
-        text: fallbackText,
-        reply: fallbackText,
-      });
+    const { imageBase64, mimeType } = req.body;
+    if (!imageBase64 || !mimeType) {
+      return res.status(400).json({ error: 'Missing imageBase64 or mimeType' });
     }
 
-    const langInstruction = language === 'gu'
-      ? 'Respond in clear Gujarati (ગુજરાતી).'
-      : language === 'hi'
-      ? 'Respond in clear Hindi (हिन्दी).'
-      : 'Respond in professional English.';
+    const ai = getGeminiClient();
 
-    const systemInstruction = `You are the chief fleet operations & financial controller AI for ARGO 4000 Heavy Machinery & Construction Fleet ERP.
-${langInstruction}
-Provide sharp, quantitative, professional advice tailored for concrete self-loading mixers, excavators, transit mixers, hydra cranes, and heavy construction equipment.
-Address fuel efficiency (Liters/Hour or km/L), preventive maintenance schedules (oil/filter/hydraulic/tyres), contract profitability, driver payroll/advance deductions, EMI loan amortization, and partner equity dividends.
-Be structured, clear, and actionable. Use bullet points and bold numbers.`;
+    const imagePart = {
+      inlineData: {
+        mimeType: mimeType,
+        data: imageBase64.replace(/^data:image\/\w+;base64,/, ""),
+      },
+    };
 
-    const contextPayload = erpContext || fleetSummary || {};
-    const fullPrompt = `${systemInstruction}\n\nLive ERP Context Data:\n${JSON.stringify(contextPayload, null, 2)}\n\nUser Question/Request: ${prompt || 'Analyze current fleet status, fuel logs, upcoming maintenance, and revenue.'}`;
+    const textPart = {
+      text: `Analyze this receipt or bill. Extract the date (YYYY-MM-DD), the total amount as a number, the vendor/party name, the transaction reference (e.g. UTR/Cheque/Invoice No) if present, and the likely category (e.g., 'FUEL', 'MAINTENANCE', 'PARTS', 'MISC'). 
+      Return only JSON matching the schema.`,
+    };
 
     const response = await ai.models.generateContent({
-      model: 'gemini-3.7-flash',
-      contents: fullPrompt,
+      model: "gemini-3.6-flash",
+      contents: { parts: [imagePart, textPart] },
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            date: {
+              type: Type.STRING,
+              description: "Date in YYYY-MM-DD format",
+            },
+            amount: {
+              type: Type.NUMBER,
+              description: "Total amount billed/paid",
+            },
+            partyName: {
+              type: Type.STRING,
+              description: "Vendor or Party Name",
+            },
+            referenceNo: {
+              type: Type.STRING,
+              description: "Invoice, bill, or payment reference number",
+            },
+            category: {
+              type: Type.STRING,
+              description: "Category of expense. Must be FUEL, MAINTENANCE, PARTS, or MISC",
+            },
+            narration: {
+              type: Type.STRING,
+              description: "A short description of the purchase",
+            }
+          },
+          required: ["date", "amount", "partyName", "category", "narration"],
+        },
+      },
     });
 
-    const outputText = response.text || 'No response received from fleet advisor.';
-    return res.json({ text: outputText, reply: outputText, fallback: false });
+    const data = JSON.parse(response.text || "{}");
+    res.json(data);
   } catch (error: any) {
-    console.error('Error in fleet advisor API:', error);
-    const errFallback = `[Fleet Diagnostic Summary]\n• Operational Efficiency: All tracked machines (ARGO 4000, Excavators, Cranes) are monitored.\n• Action Item: Review fuel entries and upcoming RTO fitness/insurance renewals.\n• Cashflow: Balance master ledger cash in hand against pending supplier & diesel payouts.`;
-    return res.status(200).json({
-      fallback: true,
-      text: errFallback,
-      reply: errFallback,
-    });
+    console.error("Error scanning receipt:", error);
+    res.status(500).json({ error: error?.message || "Failed to scan receipt" });
   }
-};
-
-app.post('/api/gemini/advisor', handleFleetAdvisor);
-app.post('/api/ai/fleet-advisor', handleFleetAdvisor);
+});
 
 async function startServer() {
   // Vite middleware for development

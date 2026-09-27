@@ -51,8 +51,11 @@ export const VoucherUploadZone: React.FC<Props> = ({
     setIsProcessing(true);
     try {
       const processed = await processVoucherFile(file);
+      
+      let finalUrl = processed.dataUrl;
+
       onVoucherChange({
-        voucherUrl: processed.dataUrl,
+        voucherUrl: finalUrl,
         voucherName: processed.fileName,
         voucherType: processed.fileType,
         voucherSize: processed.fileSize,
@@ -99,7 +102,7 @@ export const VoucherUploadZone: React.FC<Props> = ({
       {/* Label header */}
       <div className="flex items-center justify-between">
         <label className="block text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-          <Paperclip className="w-3.5 h-3.5 text-blue-600" />
+          <Paperclip className="w-3.5 h-3.5 text-orange-500" />
           <span>{label}</span>
           {required && <span className="text-rose-500 font-bold">*</span>}
         </label>
@@ -158,7 +161,7 @@ export const VoucherUploadZone: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => setPreviewOpen(true)}
-              className="p-1.5 rounded-lg bg-white border border-slate-200 text-blue-600 hover:bg-blue-50 text-xs font-semibold flex items-center gap-1 shadow-xs transition"
+              className="p-1.5 rounded-lg bg-white border border-slate-200 text-orange-500 hover:bg-orange-50 text-xs font-semibold flex items-center gap-1 shadow-xs transition"
               title="Preview Proof Document"
             >
               <Eye className="w-3.5 h-3.5" />
@@ -197,16 +200,16 @@ export const VoucherUploadZone: React.FC<Props> = ({
           onClick={() => fileInputRef.current?.click()}
           className={`border-2 border-dashed rounded-xl p-3.5 sm:p-4 text-center cursor-pointer transition flex flex-col items-center justify-center gap-2 ${
             isDragging
-              ? 'border-blue-500 bg-blue-50/70'
-              : 'border-slate-300 hover:border-blue-400 bg-slate-50/80 hover:bg-blue-50/30'
+              ? 'border-orange-500 bg-orange-50/70'
+              : 'border-slate-300 hover:border-blue-400 bg-slate-50/80 hover:bg-orange-50/30'
           }`}
         >
-          <div className="flex items-center gap-2 text-blue-600">
-            <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center shadow-xs">
+          <div className="flex items-center gap-2 text-orange-500">
+            <div className="w-8 h-8 rounded-full bg-orange-100 flex items-center justify-center shadow-xs">
               {isProcessing ? (
-                <RefreshCw className="w-4 h-4 text-blue-600 animate-spin" />
+                <RefreshCw className="w-4 h-4 text-orange-500 animate-spin" />
               ) : (
-                <Upload className="w-4 h-4 text-blue-600" />
+                <Upload className="w-4 h-4 text-orange-500" />
               )}
             </div>
           </div>
@@ -217,7 +220,7 @@ export const VoucherUploadZone: React.FC<Props> = ({
                 'Processing & Optimizing Receipt...'
               ) : (
                 <>
-                  <span className="text-blue-600 underline">Click to upload voucher/receipt</span> or drag & drop
+                  <span className="text-orange-500 underline">Click to upload voucher/receipt</span> or drag & drop
                 </>
               )}
             </p>
@@ -253,7 +256,7 @@ export const VoucherUploadZone: React.FC<Props> = ({
       {previewOpen && voucherUrl && (
         <div
           onClick={() => setPreviewOpen(false)}
-          className="fixed inset-0 z-60 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+          className="fixed inset-0 z-60 flex items-start sm:items-center justify-center bg-slate-950/80 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-150"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -270,7 +273,7 @@ export const VoucherUploadZone: React.FC<Props> = ({
                 <a
                   href={voucherUrl}
                   download={voucherName || 'voucher_receipt.jpg'}
-                  className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg transition"
+                  className="px-2.5 py-1 bg-orange-500 hover:bg-orange-500 text-white text-xs font-bold rounded-lg transition"
                 >
                   Download
                 </a>

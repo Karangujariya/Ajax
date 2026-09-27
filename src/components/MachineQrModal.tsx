@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import QRCode from 'qrcode';
 import { MachineAsset, Language, CompanySettings, StaffMember } from '../types/erp';
+import { PrintableCompanyLogo } from './PrintableCompanyLogo';
 import { getTranslation } from '../utils/translations';
+import { smartPrintDocument } from '../utils/printHelper';
 import {
   QrCode,
   Truck,
@@ -39,39 +40,8 @@ export const MachineQrModal: React.FC<Props> = ({
   staff = [],
   lang,
 }) => {
-  const [qrDataUrl, setQrDataUrl] = useState<string>('');
-  const [activeTab, setActiveTab] = useState<'specs' | 'checklist' | 'sticker'>('specs');
-
-  useEffect(() => {
-    if (!machine) return;
-
-    // Create a structured technical JSON spec summary or direct URL for QR
-    const qrPayload = JSON.stringify({
-      org: settings.companyName,
-      code: machine.code,
-      name: machine.name,
-      regNo: machine.registrationNumber,
-      chassisNo: machine.chassisNumber,
-      engineNo: machine.engineNumber,
-      type: machine.type,
-      hmr: machine.currentHMR,
-      site: machine.currentSite,
-      fuelCap: `${machine.fuelTankCapacity}L`,
-      rateLph: `${machine.standardHourlyFuelConsumption} L/hr`,
-      emergency: settings.phone,
-    });
-
-    QRCode.toDataURL(qrPayload, {
-      width: 320,
-      margin: 2,
-      color: {
-        dark: '#0f172a',
-        light: '#ffffff',
-      },
-    })
-      .then((url) => setQrDataUrl(url))
-      .catch((err) => console.error('QR generation error:', err));
-  }, [machine, settings]);
+  const [activeTab, setActiveTab] = useState<'specs' | 'checklist'>('specs');
+  const printRef = React.useRef<HTMLDivElement | null>(null);
 
   if (!isOpen || !machine) return null;
 
@@ -103,54 +73,58 @@ export const MachineQrModal: React.FC<Props> = ({
     'Check digital electronic batch weigh-scale load cells calibration before concrete pour.',
   ];
 
-  const handlePrint = () => {
-    window.print();
-  };
-
-  const handleDownloadQr = () => {
-    if (!qrDataUrl) return;
-    const a = document.createElement('a');
-    a.href = qrDataUrl;
-    a.download = `QR-${machine.code}-TechSpec.png`;
-    a.click();
+  const handlePrint = async () => {
+    if (!machine) return;
+    await smartPrintDocument(printRef.current, {
+      title: `Machine Passport & QR Sticker - ${machine.code} (${machine.name})`,
+      fileName: `MachineQR_${machine.code}.pdf`,
+    });
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 overflow-y-auto print:p-0 print:bg-white">
-      <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl animate-in fade-in zoom-in-95 duration-150 print:border-none print:shadow-none print:max-w-none print:max-h-none">
+    <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-slate-900/60 backdrop-blur-sm p-0 sm:p-4 overflow-y-auto print:p-0 print:bg-white">
+      <div ref={printRef} className="bg-white border-0 sm:border border-slate-200 rounded-none sm:rounded-2xl w-full max-w-4xl h-full sm:h-auto max-h-[100dvh] sm:max-h-[92vh] flex flex-col overflow-hidden shadow-2xl animate-in fade-in zoom-in-95 duration-150 print:border-none print:shadow-none print:max-w-none print:max-h-none">
         
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 bg-slate-900 text-white border-b border-slate-800 print:hidden">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-blue-600/30 border border-blue-500/40 text-blue-300">
-              <QrCode className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-xs px-2 py-0.5 bg-blue-500/20 text-blue-300 font-bold rounded border border-blue-500/30">
-                  {machine.code}
-                </span>
-                <h2 className="text-base font-bold text-white tracking-tight">
-                  {machine.name}
-                </h2>
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between px-4 sm:px-6 py-4 bg-slate-900 text-white border-b border-slate-800 print:hidden gap-3 shrink-0">
+          <div className="flex items-center justify-between w-full sm:w-auto min-w-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="p-2 rounded-lg bg-orange-500/30 border border-orange-500/40 text-blue-300 shrink-0">
+                <QrCode className="w-5 h-5" />
               </div>
-              <p className="text-xs text-slate-400">
-                {getTranslation(lang, 'qrSpecSheet')} • {machine.registrationNumber}
-              </p>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-xs px-2 py-0.5 bg-orange-500/20 text-blue-300 font-bold rounded border border-orange-500/30 truncate">
+                    {machine.code}
+                  </span>
+                  <h2 className="text-sm sm:text-base font-bold text-white tracking-tight truncate">
+                    {machine.name}
+                  </h2>
+                </div>
+                <p className="text-[11px] sm:text-xs text-slate-400 truncate">
+                  {getTranslation(lang, 'qrSpecSheet')} • {machine.registrationNumber}
+                </p>
+              </div>
             </div>
+            <button
+              onClick={onClose}
+              className="sm:hidden p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition ml-2 shrink-0"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 w-full sm:w-auto overflow-x-auto pb-1 sm:pb-0 shrink-0">
             <button
               onClick={handlePrint}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-lg text-xs font-semibold border border-slate-700 transition"
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-lg text-xs font-semibold border border-slate-700 transition whitespace-nowrap"
             >
               <Printer className="w-3.5 h-3.5" />
-              <span>{getTranslation(lang, 'printCabinSticker')}</span>
+              <span>Print Technical Specs</span>
             </button>
             <button
               onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition"
+              className="hidden sm:block p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition"
             >
               <X className="w-5 h-5" />
             </button>
@@ -163,7 +137,7 @@ export const MachineQrModal: React.FC<Props> = ({
             onClick={() => setActiveTab('specs')}
             className={`px-3 py-1.5 rounded-lg transition whitespace-nowrap ${
               activeTab === 'specs'
-                ? 'bg-blue-600 text-white shadow-sm'
+                ? 'bg-orange-500 text-white shadow-sm'
                 : 'text-slate-600 hover:bg-slate-200'
             }`}
           >
@@ -173,21 +147,11 @@ export const MachineQrModal: React.FC<Props> = ({
             onClick={() => setActiveTab('checklist')}
             className={`px-3 py-1.5 rounded-lg transition whitespace-nowrap ${
               activeTab === 'checklist'
-                ? 'bg-blue-600 text-white shadow-sm'
+                ? 'bg-orange-500 text-white shadow-sm'
                 : 'text-slate-600 hover:bg-slate-200'
             }`}
           >
             Daily Checklist
-          </button>
-          <button
-            onClick={() => setActiveTab('sticker')}
-            className={`px-3 py-1.5 rounded-lg transition whitespace-nowrap ${
-              activeTab === 'sticker'
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            Cabin QR Sticker
           </button>
         </div>
 
@@ -210,46 +174,17 @@ export const MachineQrModal: React.FC<Props> = ({
             </div>
             <div>
               <p className="text-[10px] uppercase font-bold text-slate-400">Next 250hr Service</p>
-              <p className="font-bold text-blue-700 font-mono">{machine.nextServiceHMR} hrs</p>
+              <p className="font-bold text-orange-600 font-mono">{machine.nextServiceHMR} hrs</p>
             </div>
           </div>
 
           {activeTab === 'specs' && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {/* QR Code Card */}
-              <div className="md:col-span-1 flex flex-col items-center justify-center p-5 bg-slate-900 rounded-2xl text-white text-center shadow-md">
-                <p className="text-xs font-bold uppercase tracking-wider text-blue-400 mb-2">
-                  Asset Telemetry QR
-                </p>
-                <div className="bg-white p-2.5 rounded-xl shadow-inner mb-3">
-                  {qrDataUrl ? (
-                    <img src={qrDataUrl} alt={`${machine.code} QR`} className="w-44 h-44 object-contain" />
-                  ) : (
-                    <div className="w-44 h-44 flex items-center justify-center text-slate-400 text-xs">
-                      Generating QR...
-                    </div>
-                  )}
-                </div>
-                <p className="text-xs font-mono font-bold text-white tracking-widest uppercase">
-                  {machine.code}
-                </p>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  Scan for live operator telemetry & specs
-                </p>
-                <button
-                  onClick={handleDownloadQr}
-                  className="mt-3 flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold transition w-full justify-center"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>{getTranslation(lang, 'downloadQrPng')}</span>
-                </button>
-              </div>
-
+            <div className="grid grid-cols-1 gap-6">
               {/* Technical Specifications Matrix */}
-              <div className="md:col-span-2 space-y-4">
+              <div className="space-y-4">
                 <div className="border border-slate-200 rounded-xl overflow-hidden shadow-sm">
                   <div className="bg-slate-100 px-4 py-2.5 border-b border-slate-200 flex items-center gap-2 font-bold text-xs text-slate-800">
-                    <Gauge className="w-4 h-4 text-blue-600" />
+                    <Gauge className="w-4 h-4 text-orange-500" />
                     <span>Engine & Powertrain</span>
                   </div>
                   <div className="p-4 grid grid-cols-2 gap-3 text-xs">
@@ -274,7 +209,7 @@ export const MachineQrModal: React.FC<Props> = ({
 
                 <div className="border border-slate-200 rounded-xl overflow-hidden shadow-sm">
                   <div className="bg-slate-100 px-4 py-2.5 border-b border-slate-200 flex items-center gap-2 font-bold text-xs text-slate-800">
-                    <Droplets className="w-4 h-4 text-blue-600" />
+                    <Droplets className="w-4 h-4 text-orange-500" />
                     <span>Drum, Hydraulics & Lubrication</span>
                   </div>
                   <div className="p-4 grid grid-cols-2 gap-3 text-xs">
@@ -326,11 +261,11 @@ export const MachineQrModal: React.FC<Props> = ({
 
           {activeTab === 'checklist' && (
             <div className="space-y-4">
-              <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 text-xs text-blue-900 flex items-start gap-3">
-                <CheckSquare className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
+              <div className="bg-orange-50 border border-orange-200 rounded-xl p-4 text-xs text-orange-900 flex items-start gap-3">
+                <CheckSquare className="w-5 h-5 text-orange-600 shrink-0 mt-0.5" />
                 <div>
                   <h4 className="font-bold text-sm text-blue-950">Daily Pre-Start Operational Checklist</h4>
-                  <p className="text-blue-800 text-[11px] mt-0.5">
+                  <p className="text-orange-800 text-[11px] mt-0.5">
                     Mandatory inspection guidelines for machine operator before starting concrete mixer operations.
                   </p>
                 </div>
@@ -348,50 +283,6 @@ export const MachineQrModal: React.FC<Props> = ({
                     <span className="text-slate-700 leading-relaxed font-medium">{chk}</span>
                   </div>
                 ))}
-              </div>
-            </div>
-          )}
-
-          {/* Cabin Sticker Printable View */}
-          {activeTab === 'sticker' && (
-            <div className="space-y-4">
-              <div className="max-w-xl mx-auto bg-white border-2 border-dashed border-slate-300 p-6 rounded-2xl text-slate-900 shadow-sm print:border-solid print:border-2 print:border-black">
-                <div className="flex items-center justify-between border-b-2 border-slate-900 pb-3">
-                  <div>
-                    <h3 className="font-black text-xl tracking-tight uppercase text-slate-900">
-                      {settings.companyName || 'HEAVY MACHINERY FLEET'}
-                    </h3>
-                    <p className="text-[11px] font-bold text-blue-700 uppercase tracking-wider">
-                      HEAVY MACHINERY CABIN ASSET CARD
-                    </p>
-                  </div>
-                  <span className="text-2xl font-black text-white bg-slate-900 px-3 py-1 rounded-lg font-mono">
-                    {machine.code}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-3 gap-4 my-4 items-center">
-                  <div className="col-span-1 flex flex-col items-center">
-                    {qrDataUrl && <img src={qrDataUrl} alt="QR" className="w-32 h-32 border border-slate-200 p-1 rounded" />}
-                    <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 mt-1">
-                      SCAN FOR OPERATOR SPECS
-                    </span>
-                  </div>
-                  <div className="col-span-2 space-y-1.5 text-xs">
-                    <p className="font-bold text-slate-900 text-sm">{machine.name}</p>
-                    <p className="text-slate-600 font-mono">Reg: <strong>{machine.registrationNumber}</strong></p>
-                    <p className="text-slate-600 font-mono">Batch Capacity: <strong>{defaultSpecs.drumCapacityM3} m³</strong></p>
-                    <p className="text-slate-600">Engine Oil: <strong>{defaultSpecs.engineOilType}</strong></p>
-                    <p className="text-slate-600">Hydraulic: <strong>{defaultSpecs.hydraulicOilType}</strong></p>
-                    <p className="text-amber-800 font-bold text-xs bg-amber-50 p-1 rounded border border-amber-200">
-                      Emergency: {settings.phone || '+91 98795 00112'}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="bg-slate-900 text-white text-[10px] p-2 rounded-lg text-center font-bold tracking-wider uppercase">
-                  STICK INSIDE MACHINE CABIN DASHBOARD • KEEP CLEAN
-                </div>
               </div>
             </div>
           )}

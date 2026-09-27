@@ -2,15 +2,18 @@ import React, { useRef, useState } from 'react';
 import { CompanySettings, Language, ERPState } from '../types/erp';
 import { getTranslation } from '../utils/translations';
 import {
-  Shield,
-  ShieldAlert,
   Download,
   Upload,
-  Sparkles,
   Search,
-  UserCheck,
-  X
+  X,
+  Cloud,
+  Menu,
+  Settings,
 } from 'lucide-react';
+import { PrintableCompanyLogo } from './PrintableCompanyLogo';
+import { AdrinoVectorLogo } from './AdrinoVectorLogo';
+import { PWAInstallButton } from './PWAInstallButton';
+import { GlobalSearchOverlay } from './GlobalSearchOverlay';
 
 interface Props {
   settings: CompanySettings;
@@ -21,7 +24,11 @@ interface Props {
   onImportJSON: (importedData: ERPState) => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
-  onOpenAdvisor: () => void;
+  onOpenDrawer?: () => void;
+  isSyncing?: boolean;
+  data: ERPState;
+  onNavigateTab: (tabId: string) => void;
+  activeTab?: string;
 }
 
 export const Navbar: React.FC<Props> = ({
@@ -33,10 +40,52 @@ export const Navbar: React.FC<Props> = ({
   onImportJSON,
   searchQuery,
   onSearchChange,
-  onOpenAdvisor,
+  onOpenDrawer,
+  isSyncing,
+  data,
+  onNavigateTab,
+  activeTab = 'overview',
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [showMobileSearch, setShowMobileSearch] = useState(false);
+
+  const getScreenTitle = (tab: string, currentLang: Language) => {
+    switch (tab) {
+      case 'overview':
+        return currentLang === 'gu' ? 'કમાન્ડ સેન્ટર' : currentLang === 'hi' ? 'डैशबोर्ड' : 'Dashboard';
+      case 'fleet':
+        return currentLang === 'gu' ? 'મશીનરી કાફલો' : currentLang === 'hi' ? 'मशीनरी फ्लीट' : 'Fleet Assets';
+      case 'ledger':
+        return currentLang === 'gu' ? 'મુખ્ય ખાતાવહી' : currentLang === 'hi' ? 'मास्टर रोकड़ बही' : 'Cashbook Ledger';
+      case 'contracts':
+        return currentLang === 'gu' ? 'કરાર અને બિલિંગ' : currentLang === 'hi' ? 'अनुबंध व चालान' : 'Contracts & Invoices';
+      case 'vault':
+        return currentLang === 'gu' ? 'દસ્તાવેજ વોલ્ટ' : currentLang === 'hi' ? 'दस्तावेज़ वॉल्ट' : 'Document Vault';
+      case 'maintenance':
+        return currentLang === 'gu' ? 'રિપેરિંગ અને પાર્ટ્સ' : currentLang === 'hi' ? 'रखरखाव व स्पेयर' : 'Maintenance & Spares';
+      case 'payroll':
+        return currentLang === 'gu' ? 'કર્મચારી અને વેતન' : currentLang === 'hi' ? 'स्टाफ वेतन' : 'Staff Payroll';
+      case 'budgeting':
+        return currentLang === 'gu' ? 'પ્રોજેક્ટ બજેટિંગ' : currentLang === 'hi' ? 'परियोजना बजट' : 'Project Budgeting';
+      case 'emi_ledger':
+        return currentLang === 'gu' ? 'મશીનરી EMI' : currentLang === 'hi' ? 'मशीनरी EMI' : 'Machinery EMI';
+      case 'loans_equity':
+        return currentLang === 'gu' ? 'લોન અને મૂડી' : currentLang === 'hi' ? 'ऋण व पार्टनर' : 'Loans & Equity';
+      case 'settings':
+        return currentLang === 'gu' ? 'કંપની સેટિંગ્સ' : currentLang === 'hi' ? 'कंपनी सेटिंग्स' : 'Enterprise Settings';
+      default:
+        return currentLang === 'gu' ? 'કમાન્ડ સેન્ટર' : currentLang === 'hi' ? 'डैशबोर्ड' : 'Command Center';
+    }
+  };
+
+  const cycleLanguage = () => {
+    const nextLang: Record<Language, Language> = {
+      en: 'gu',
+      gu: 'hi',
+      hi: 'en',
+    };
+    onLanguageChange(nextLang[lang] || 'en');
+  };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -60,170 +109,80 @@ export const Navbar: React.FC<Props> = ({
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-slate-900 border-b border-slate-700/90 shrink-0 shadow-md print:hidden text-slate-100">
-      <div className="h-16 px-3 sm:px-6 flex items-center justify-between gap-2">
-        {/* Brand Identity */}
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-          {settings.logoUrl ? (
-            <img
-              src={settings.logoUrl}
-              alt="Owner Logo"
-              className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg object-contain bg-white p-0.5 border border-slate-700 shadow-sm shrink-0"
-            />
-          ) : (
-            <div className="w-8 h-8 sm:w-10 sm:h-10 bg-blue-600 rounded-lg flex items-center justify-center font-black text-white text-base sm:text-xl tracking-tighter italic shadow-sm shadow-blue-900/30 shrink-0">
-              A4
-            </div>
-          )}
-          <div className="min-w-0">
-            <h1 className="text-white font-bold leading-tight uppercase tracking-wide sm:tracking-widest text-xs sm:text-sm flex items-center gap-1 sm:gap-1.5 truncate">
-              <span className="truncate">{settings.companyName || 'ARGO 4000'}</span>
-              <span className="hidden xs:inline-block text-[9px] px-1.5 py-0.2 rounded bg-blue-500/20 text-blue-300 font-mono font-bold tracking-normal border border-blue-500/30 shrink-0">
-                PRO
-              </span>
-            </h1>
-            <p className="text-blue-400 text-[9px] sm:text-[10px] uppercase font-semibold tracking-wide truncate max-w-[130px] xs:max-w-[200px] sm:max-w-none">
-              {settings.tagline || 'Fleet ERP'}
-            </p>
-          </div>
-        </div>
-
-        {/* Center: Search & Telemetry (Desktop) */}
-        <div className="hidden md:flex items-center gap-5 flex-1 max-w-xl mx-4 lg:mx-6">
-          <div className="relative w-full">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder={getTranslation(lang, 'searchPlaceholder')}
-              className="w-full bg-slate-950/80 border border-slate-700/80 rounded-lg pl-9 pr-8 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition"
-            />
-            {searchQuery && (
+    <header className="sticky top-0 z-40 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shrink-0 shadow-sm print:hidden transition-colors">
+      <div className="h-16 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
+        
+        {/* Universal Native Mobile App Bar */}
+        <div className="flex items-center justify-between w-full gap-2">
+          {/* Left: Drawer Toggle + Company Logo */}
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenDrawer && (
               <button
-                onClick={() => onSearchChange('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs p-1"
+                type="button"
+                onClick={onOpenDrawer}
+                aria-label="Open Navigation Menu"
+                className="w-10 h-10 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition active:scale-95 flex items-center justify-center shrink-0 border border-slate-200/80 dark:border-slate-800"
+                title="Open Navigation Menu"
               >
-                ✕
+                <Menu className="w-5 h-5 text-slate-700 dark:text-slate-200 stroke-[2.2]" />
               </button>
             )}
+
+            <button
+              onClick={onOpenBranding}
+              className="flex items-center gap-1.5 text-left active:scale-95 transition"
+              title="Company Branding & Profile"
+            >
+              <PrintableCompanyLogo
+                logoUrl={settings.logoUrl}
+                alt="Logo"
+                className="w-8 h-8 rounded-lg bg-white dark:bg-slate-800 p-0.5 border border-slate-200 dark:border-slate-700 shadow-sm shrink-0"
+                fallbackVariant="badge"
+              />
+            </button>
           </div>
 
-          <div className="flex items-center gap-3 text-slate-400 text-xs uppercase font-medium shrink-0">
-            <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              <span className="text-[11px] font-semibold text-slate-300">Online</span>
-            </span>
+          {/* Center: Current Screen Title (Native Mobile Header) */}
+          <div className="min-w-0 flex-1 text-center px-1">
+            <h1 className="text-sm font-extrabold text-slate-900 dark:text-white leading-tight truncate">
+              {getScreenTitle(activeTab, lang)}
+            </h1>
+            <p className="text-[10px] font-bold text-orange-500 uppercase tracking-widest truncate leading-none mt-0.5">
+              {settings.companyName || 'Adrino'}
+            </p>
+          </div>
+
+          {/* Right: Language Cycle + Search Toggle + PWA */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={cycleLanguage}
+              className="h-9 px-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-bold text-xs active:scale-95 transition flex items-center gap-1"
+              title="Switch Language (English / ગુજરાતી / हिंदी)"
+            >
+              <span className="text-[10px] font-black uppercase text-orange-500">
+                {lang === 'gu' ? 'ગુજ' : lang === 'hi' ? 'हिं' : 'EN'}
+              </span>
+            </button>
+
+            <button
+              onClick={() => setShowMobileSearch(!showMobileSearch)}
+              aria-label="Search ERP"
+              className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 active:scale-95 transition flex items-center justify-center"
+              title="Search ERP"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+
+            <PWAInstallButton lang={lang} />
           </div>
         </div>
 
-        {/* Right Action Utilities & User Identity */}
-        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
-          {/* Mobile Search Toggle Button */}
-          <button
-            onClick={() => setShowMobileSearch(!showMobileSearch)}
-            className="md:hidden p-2 rounded-lg bg-slate-800 text-slate-300 hover:text-white border border-slate-700 active:scale-95 transition"
-            title="Search ERP"
-          >
-            <Search className="w-4 h-4" />
-          </button>
-
-          {/* Gemini AI Advisor Trigger */}
-          <button
-            onClick={onOpenAdvisor}
-            className="flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs shadow-md shadow-blue-900/20 transition active:scale-95 shrink-0"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Gemini AI</span>
-            <span className="sm:hidden text-[10px]">AI</span>
-          </button>
-
-          {/* Backup / Restore (Desktop) */}
-          <div className="hidden lg:flex items-center gap-1 bg-slate-950 border border-slate-700 rounded-lg p-0.5">
-            <button
-              onClick={onExportJSON}
-              title="Download Full ERP Backup (JSON)"
-              className="p-1.5 rounded text-slate-300 hover:text-white hover:bg-slate-800 transition"
-            >
-              <Download className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              title="Restore ERP Data from JSON Backup"
-              className="p-1.5 rounded text-slate-300 hover:text-white hover:bg-slate-800 transition"
-            >
-              <Upload className="w-3.5 h-3.5" />
-            </button>
-            <input
-              type="file"
-              ref={fileInputRef}
-              onChange={handleFileChange}
-              accept=".json"
-              className="hidden"
-            />
-          </div>
-
-          {/* Combined Admin Security & Profile Button */}
-          <button
-            onClick={onOpenBranding}
-            title={
-              settings.isPinLocked
-                ? 'Admin Profile & Security (PIN Locked) • Click to open settings'
-                : 'Admin Profile & Security (Secured) • Click to open settings'
-            }
-            className={`flex items-center gap-2 sm:gap-2.5 pl-1.5 sm:pl-2.5 pr-2 sm:pr-3 py-1 sm:py-1.5 rounded-xl border transition group shrink-0 active:scale-95 shadow-xs ${
-              settings.isPinLocked
-                ? 'bg-rose-950/30 border-rose-800/80 hover:bg-rose-900/40 text-rose-200'
-                : 'bg-slate-950/80 border-slate-700/80 hover:bg-slate-800 hover:border-slate-600 text-slate-200'
-            }`}
-          >
-            <div className="relative">
-              <div
-                className={`w-8 h-8 rounded-lg flex items-center justify-center border transition ${
-                  settings.isPinLocked
-                    ? 'bg-rose-900/50 border-rose-700 text-rose-300'
-                    : 'bg-slate-800 border-slate-700 text-slate-300 group-hover:text-blue-400 group-hover:border-slate-600'
-                }`}
-              >
-                <UserCheck className="w-4 h-4" />
-              </div>
-              <div
-                className={`w-3.5 h-3.5 rounded-full flex items-center justify-center absolute -top-1 -right-1 border-2 border-slate-900 shadow-xs ${
-                  settings.isPinLocked ? 'bg-rose-500 text-white' : 'bg-emerald-500 text-white'
-                }`}
-                title={settings.isPinLocked ? 'Locked' : 'Secured'}
-              >
-                {settings.isPinLocked ? (
-                  <ShieldAlert className="w-2 h-2" />
-                ) : (
-                  <Shield className="w-2 h-2" />
-                )}
-              </div>
-            </div>
-
-            <div className="text-left hidden xl:block">
-              <p className="text-white text-xs font-bold group-hover:text-blue-400 transition leading-tight truncate max-w-[130px]">
-                {settings.ownerName || 'Karan Kumar'}
-              </p>
-              <div className="flex items-center gap-1 text-[10px]">
-                <span className="text-slate-400 font-medium">Fleet Owner</span>
-                <span className="text-slate-600">•</span>
-                <span
-                  className={`font-semibold ${
-                    settings.isPinLocked ? 'text-rose-400' : 'text-emerald-400'
-                  }`}
-                >
-                  {settings.isPinLocked ? getTranslation(lang, 'locked') : getTranslation(lang, 'unlocked')}
-                </span>
-              </div>
-            </div>
-          </button>
-        </div>
       </div>
 
       {/* Expandable Mobile Search Bar */}
       {showMobileSearch && (
-        <div className="md:hidden px-3 py-2 bg-slate-950 border-t border-slate-800 animate-in slide-in-from-top-2 duration-150">
+        <div className="px-4 py-3 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 shadow-inner animate-in slide-in-from-top-2 duration-150">
           <div className="relative w-full">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
             <input
@@ -232,17 +191,28 @@ export const Navbar: React.FC<Props> = ({
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder={getTranslation(lang, 'searchPlaceholder')}
-              className="w-full bg-slate-900 border border-slate-700 rounded-lg pl-9 pr-9 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
+              className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg pl-9 pr-9 py-2 text-sm text-slate-900 dark:text-white placeholder:text-slate-500 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20"
             />
             <button
               onClick={() => {
                 onSearchChange('');
                 setShowMobileSearch(false);
               }}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
             >
               <X className="w-4 h-4" />
             </button>
+          
+            <GlobalSearchOverlay 
+              query={searchQuery} 
+              data={data} 
+              lang={lang} 
+              onNavigate={(tab) => {
+                onNavigateTab(tab);
+                setShowMobileSearch(false);
+              }} 
+              onClose={() => onSearchChange('')} 
+            />
           </div>
         </div>
       )}

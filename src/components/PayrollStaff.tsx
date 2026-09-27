@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   StaffMember,
   PayrollRecord,
@@ -10,7 +10,6 @@ import {
 import {
   formatCurrency,
   formatDate,
-  createWhatsAppPayslipLink,
 } from '../utils/formatters';
 import {
   Users,
@@ -40,6 +39,7 @@ import { AdvanceDisburseModal } from './payroll/AdvanceDisburseModal';
 import { AdvanceLedgerView } from './payroll/AdvanceLedgerView';
 import { SalaryLedgerView } from './payroll/SalaryLedgerView';
 import { SalaryReportsView } from './payroll/SalaryReportsView';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 
 interface Props {
   staff: StaffMember[];
@@ -57,7 +57,9 @@ interface Props {
   onSavePayrollRecord?: (record: PayrollRecord, advanceDeductionAmount: number) => void;
   onBatchGeneratePayroll?: (month: string) => void;
   onTogglePayrollStatus?: (id: string) => void;
+  onTogglePayrollApproval?: (id: string) => void;
   onDeletePayrollRecord?: (id: string) => void;
+  pendingAction?: { action: string; timestamp: number } | null;
 }
 
 export const PayrollStaff: React.FC<Props> = ({
@@ -76,7 +78,9 @@ export const PayrollStaff: React.FC<Props> = ({
   onSavePayrollRecord,
   onBatchGeneratePayroll,
   onTogglePayrollStatus,
+  onTogglePayrollApproval,
   onDeletePayrollRecord,
+  pendingAction,
 }) => {
   // Navigation sub-tabs
   const [activeTab, setActiveTab] = useState<
@@ -90,11 +94,25 @@ export const PayrollStaff: React.FC<Props> = ({
   const [isAdvanceModalOpen, setIsAdvanceModalOpen] = useState(false);
   const [selectedStaffIdForAdvance, setSelectedStaffIdForAdvance] = useState<string | undefined>();
 
+  useEffect(() => {
+    if (!pendingAction) return;
+    if (pendingAction.action === 'new_advance') {
+      setActiveTab('advance_ledger');
+      setSelectedStaffIdForAdvance(staff[0]?.id);
+      setIsAdvanceModalOpen(true);
+    } else if (pendingAction.action === 'new_staff') {
+      setActiveTab('staff');
+      setEditingStaff(null);
+      setIsStaffModalOpen(true);
+    }
+  }, [pendingAction]);
+
   const [isCalculatorModalOpen, setIsCalculatorModalOpen] = useState(false);
   const [calculatorStaffId, setCalculatorStaffId] = useState<string | undefined>();
   const [calculatorEditingRecord, setCalculatorEditingRecord] = useState<PayrollRecord | undefined>();
 
   const [selectedPayslipForPrint, setSelectedPayslipForPrint] = useState<PayrollRecord | null>(null);
+  const [deleteStaffTarget, setDeleteStaffTarget] = useState<StaffMember | null>(null);
 
   // Staff Search & Filter
   const [staffSearch, setStaffSearch] = useState('');
@@ -258,6 +276,8 @@ export const PayrollStaff: React.FC<Props> = ({
     if (onSavePayrollRecord) {
       onSavePayrollRecord(record, advanceDeducted);
     }
+    // Auto-open payslip modal after generating/saving
+    setSelectedPayslipForPrint(record);
   };
 
   // Batch Auto-Calculate Payroll for all active staff
@@ -268,136 +288,109 @@ export const PayrollStaff: React.FC<Props> = ({
   };
 
   return (
-    <div className="space-y-6">
-      {/* Top Global KPI Overview */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-              Active Operators & Crew
-            </span>
-            <div className="text-2xl font-extrabold font-mono text-slate-900 mt-1">
+    <div className="space-y-4 max-w-5xl w-full min-w-0 mx-auto pb-10">
+      {/* 1. TOP HERO WIDGET: CREW & PAYROLL TELEMETRY (Dashboard Blueprint) */}
+      <div className="relative overflow-hidden rounded-[2rem] bg-gradient-to-r from-blue-600 via-indigo-600 to-indigo-700 p-6 sm:p-7 text-white shadow-xl shadow-indigo-500/15">
+        {/* Floating Orb Badge */}
+        <div className="absolute top-4 right-4 w-12 h-12 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center pointer-events-none">
+          <Users className="w-6 h-6 text-white" />
+        </div>
+
+        <div className="relative z-10 max-w-lg pr-12 sm:pr-0">
+          <span className="text-[11px] font-black uppercase tracking-wider text-indigo-100">
+            {lang === 'gu' ? 'કાર્યબળ અને પેરોલ કામગીરી' : lang === 'hi' ? 'कार्यबल और पेरोल संचालन' : 'Workforce & Payroll Operations'}
+          </span>
+
+          <div className="flex flex-wrap items-baseline gap-2 sm:gap-3 my-2">
+            <span className="text-2xl sm:text-3xl lg:text-4xl font-black font-display tracking-tight text-white">
               {kpiMetrics.activeStaff}{' '}
-              <span className="text-xs font-normal text-slate-500">/ {kpiMetrics.totalStaff} staff</span>
-            </div>
-            <p className="text-[11px] text-emerald-700 font-semibold mt-0.5">Deployed across active sites</p>
-          </div>
-          <div className="w-11 h-11 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
-            <Users className="w-6 h-6" />
-          </div>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-              Monthly Base Wage Commitment
+              <span className="text-lg font-normal text-indigo-100">/ {kpiMetrics.totalStaff} {lang === 'gu' ? 'ક્રૂ (ટીમ)' : lang === 'hi' ? 'क्रू' : 'Crew'}</span>
             </span>
-            <div className="text-xl font-extrabold font-mono text-slate-900 mt-1">
-              {formatCurrency(kpiMetrics.monthlyCommitment)}
-            </div>
-            <p className="text-[11px] text-slate-500 mt-0.5">Monthly base salary liability</p>
-          </div>
-          <div className="w-11 h-11 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center font-bold">
-            <TrendingUp className="w-6 h-6" />
-          </div>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-              Outstanding Advances (Loan)
+            <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-white/20 text-white backdrop-blur-sm">
+              {lang === 'gu' ? 'સાઇટ્સ પર સક્રિય' : lang === 'hi' ? 'साइट्स पर सक्रिय' : 'Active on Sites'}
             </span>
-            <div className="text-xl font-extrabold font-mono text-rose-600 mt-1">
-              {formatCurrency(kpiMetrics.totalOutstandingAdvances)}
-            </div>
-            <p className="text-[11px] text-rose-700 mt-0.5">Recoverable in upcoming wages</p>
           </div>
-          <div className="w-11 h-11 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center font-bold">
-            <CreditCard className="w-6 h-6" />
-          </div>
-        </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-              Month Payout ({batchMonth})
-            </span>
-            <div className="text-xl font-extrabold font-mono text-emerald-600 mt-1">
-              {formatCurrency(kpiMetrics.monthDisbursedNet)}
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-3 pt-3 border-t border-white/20 text-xs">
+            <div>
+              <p className="text-[10px] text-indigo-100 uppercase font-black">{lang === 'gu' ? 'માસિક મૂળ વેતન' : lang === 'hi' ? 'मासिक मूल वेतन' : 'Monthly Base Wage'}</p>
+              <p className="text-base font-bold font-mono text-white">{formatCurrency(kpiMetrics.monthlyCommitment)}</p>
             </div>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              {kpiMetrics.monthPayrollCount} calculated payslips
-            </p>
-          </div>
-          <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
-            <FileSpreadsheet className="w-6 h-6" />
+            <div>
+              <p className="text-[10px] text-indigo-100 uppercase font-black">{lang === 'gu' ? 'બાકી એડવાન્સ' : lang === 'hi' ? 'बकाया अग्रिम' : 'Outstanding Advance'}</p>
+              <p className="text-base font-bold font-mono text-rose-200">{formatCurrency(kpiMetrics.totalOutstandingAdvances)}</p>
+            </div>
+            <div>
+              <p className="text-[10px] text-indigo-100 uppercase font-black">{lang === 'gu' ? 'મહિનાની ચુકવણી' : lang === 'hi' ? 'महीने का भुगतान' : 'Month Payout'} ({batchMonth})</p>
+              <p className="text-base font-bold font-mono text-emerald-300">{formatCurrency(kpiMetrics.monthDisbursedNet)}</p>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Main Systematic Sub-Navigation Tabs */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-200 pb-3">
-        <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto pb-1 lg:pb-0 scrollbar-none flex-nowrap sm:flex-wrap">
+      {/* 2. MAIN SUB-NAVIGATION TABS & CONTROLS */}
+      <div className="flex flex-col lg:flex-row items-center justify-between gap-3 bg-slate-900 dark:bg-black p-2 rounded-[2rem] border border-slate-800">
+        <div className="flex items-center gap-1.5 overflow-x-auto w-full lg:w-auto scrollbar-none">
           <button
             onClick={() => setActiveTab('staff')}
-            className={`whitespace-nowrap flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg transition shrink-0 ${
+            className={`whitespace-nowrap flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl transition shrink-0 ${
               activeTab === 'staff'
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-300'
+                ? 'bg-orange-500 text-white shadow-md shadow-orange-500/20'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
             }`}
           >
-            <Users className="w-4 h-4" />
-            Staff Master Roster ({staff.length})
+            <Users className="w-3.5 h-3.5" />
+            <span>{lang === 'gu' ? 'સ્ટાફની યાદી' : lang === 'hi' ? 'कर्मचारियों की सूची' : 'Staff Roster'} ({staff.length})</span>
           </button>
 
           <button
             onClick={() => setActiveTab('advance_ledger')}
-            className={`whitespace-nowrap flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg transition shrink-0 ${
+            className={`whitespace-nowrap flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl transition shrink-0 ${
               activeTab === 'advance_ledger'
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-300'
+                ? 'bg-orange-500 text-white shadow-md shadow-orange-500/20'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
             }`}
           >
-            <CreditCard className="w-4 h-4" />
-            Advance Payment Ledger ({advances.length})
+            <CreditCard className="w-3.5 h-3.5" />
+            <span>{lang === 'gu' ? 'એડવાન્સિસ' : lang === 'hi' ? 'अग्रिम' : 'Advances'} ({advances.length})</span>
           </button>
 
           <button
             onClick={() => setActiveTab('salary_ledger')}
-            className={`whitespace-nowrap flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg transition shrink-0 ${
+            className={`whitespace-nowrap flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl transition shrink-0 ${
               activeTab === 'salary_ledger'
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-300'
+                ? 'bg-orange-500 text-white shadow-md shadow-orange-500/20'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
             }`}
           >
-            <Calendar className="w-4 h-4" />
-            Salary Ledger ({payroll.length})
+            <Calendar className="w-3.5 h-3.5" />
+            <span>{lang === 'gu' ? 'પગાર ખાતાવહી' : lang === 'hi' ? 'वेतन खाता' : 'Salary Ledger'} ({payroll.length})</span>
           </button>
 
           <button
             onClick={() => setActiveTab('reports')}
-            className={`whitespace-nowrap flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg transition shrink-0 ${
+            className={`whitespace-nowrap flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl transition shrink-0 ${
               activeTab === 'reports'
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-300'
+                ? 'bg-orange-500 text-white shadow-md shadow-orange-500/20'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
             }`}
           >
-            <FileSpreadsheet className="w-4 h-4" />
-            Salary Reports & Bank NEFT
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>NEFT Reports</span>
           </button>
         </div>
 
         {/* Quick Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2 self-end lg:self-auto">
           <button
             onClick={() => {
               setSelectedStaffIdForAdvance(undefined);
               setIsAdvanceModalOpen(true);
             }}
-            className="px-3 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold flex items-center gap-1.5 transition active:scale-95 shrink-0"
+            className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-semibold flex items-center gap-1.5 transition shrink-0"
           >
-            <CreditCard className="w-3.5 h-3.5 text-amber-700" />
-            + Disburse Advance
+            <CreditCard className="w-3.5 h-3.5" />
+            <span>{lang === 'gu' ? '+ એડવાન્સ' : lang === 'hi' ? '+ अग्रिम' : '+ Advance'}</span>
           </button>
 
           <button
@@ -406,18 +399,18 @@ export const PayrollStaff: React.FC<Props> = ({
               setCalculatorEditingRecord(undefined);
               setIsCalculatorModalOpen(true);
             }}
-            className="px-3 py-2 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-300 text-xs font-bold flex items-center gap-1.5 transition active:scale-95 shrink-0"
+            className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-blue-300 text-xs font-semibold flex items-center gap-1.5 transition shrink-0"
           >
-            <Calendar className="w-3.5 h-3.5 text-blue-700" />
-            + Calculate Salary
+            <Calendar className="w-3.5 h-3.5" />
+            <span>{lang === 'gu' ? '+ ગણતરી કરો' : lang === 'hi' ? '+ गणना करें' : '+ Compute'}</span>
           </button>
 
           <button
             onClick={handleOpenAddStaff}
-            className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-900/20 flex items-center gap-1.5 transition active:scale-95 shrink-0"
+            className="px-3.5 py-1.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold shadow-md shadow-orange-500/20 flex items-center gap-1.5 transition active:scale-95 shrink-0"
           >
-            <PlusCircle className="w-4 h-4" />
-            Add Staff
+            <PlusCircle className="w-3.5 h-3.5" />
+            <span>{lang === 'gu' ? 'સ્ટાફ ઉમેરો' : lang === 'hi' ? 'स्टाफ जोड़ें' : 'Add Staff'}</span>
           </button>
         </div>
       </div>
@@ -426,15 +419,15 @@ export const PayrollStaff: React.FC<Props> = ({
       {activeTab === 'staff' && (
         <div className="space-y-4">
           {/* Search & Filter Bar */}
-          <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
+          <div className="rounded-[2rem] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 shadow-sm flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
             <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="Search staff by name, phone, assigned asset code..."
+                placeholder={lang === 'gu' ? 'સ્ટાફને નામ, ફોન અથવા ફાળવેલ એસેટ કોડ દ્વારા શોધો...' : lang === 'hi' ? 'नाम, फोन या असाइन किए गए एसेट कोड द्वारा स्टाफ खोजें...' : 'Search staff by name, phone, assigned asset code...'}
                 value={staffSearch}
                 onChange={(e) => setStaffSearch(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-blue-500"
+                className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-orange-500"
               />
             </div>
 
@@ -442,9 +435,9 @@ export const PayrollStaff: React.FC<Props> = ({
               <select
                 value={staffRoleFilter}
                 onChange={(e) => setStaffRoleFilter(e.target.value)}
-                className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-700 font-medium"
+                className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-700 dark:text-slate-200 font-medium focus:outline-none focus:border-orange-500"
               >
-                <option value="ALL">All Designations</option>
+                <option value="ALL">{lang === 'gu' ? 'તમામ હોદ્દાઓ' : lang === 'hi' ? 'सभी पद' : 'All Designations'}</option>
                 <option value="ARGO Operator">ARGO Operator</option>
                 <option value="Machine Operator">Machine Operator</option>
                 <option value="Heavy Equipment Driver">Heavy Equipment Driver</option>
@@ -455,10 +448,10 @@ export const PayrollStaff: React.FC<Props> = ({
 
               <button
                 onClick={handleBatchAutoCalculate}
-                className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap"
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-600/20 flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                Auto-Compute {batchMonth} Payroll
+                <span>{lang === 'gu' ? 'ઓટો-કમ્પ્યુટ' : lang === 'hi' ? 'स्वतः-गणना' : 'Auto-Compute'} {batchMonth}</span>
               </button>
             </div>
           </div>
@@ -468,58 +461,62 @@ export const PayrollStaff: React.FC<Props> = ({
             {filteredStaff.map((member) => (
               <div
                 key={member.id}
-                className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs flex flex-col justify-between hover:border-slate-300 transition"
+                className="rounded-[2rem] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-sm flex flex-col justify-between hover:shadow-md transition text-slate-800 dark:text-white"
               >
                 <div className="space-y-3">
                   {/* Top Name & Role */}
                   <div className="flex items-start justify-between">
                     <div>
-                      <h3 className="text-base font-bold text-slate-900">{member.name}</h3>
-                      <span className="text-xs font-semibold text-blue-600">{member.role}</span>
+                      <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                        {lang === 'gu' && member.name === 'Karan' ? 'કરણ' : lang === 'hi' && member.name === 'Karan' ? 'करन' : member.name}
+                      </h3>
+                      <span className="text-xs font-semibold text-orange-500">
+                        {lang === 'gu' && member.role === 'ARGO Operator' ? 'આર્ગો (ARGO) ઓપરેટર' : lang === 'hi' && member.role === 'ARGO Operator' ? 'आर्गो (ARGO) ऑपरेटर' : member.role}
+                      </span>
                     </div>
                     <span
-                      className={`text-[10px] px-2 py-0.5 rounded-md font-bold uppercase ${
+                      className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold uppercase ${
                         member.status === 'active'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-slate-100 text-slate-600'
+                          ? 'bg-emerald-100 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900/50'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
                       }`}
                     >
-                      {member.status}
+                      {lang === 'gu' ? (member.status === 'active' ? 'સક્રિય' : member.status) : lang === 'hi' ? (member.status === 'active' ? 'सक्रिय' : member.status) : member.status}
                     </span>
                   </div>
 
                   {/* Details Card */}
-                  <div className="space-y-1.5 text-xs text-slate-600 bg-slate-50/70 p-3 rounded-lg border border-slate-100">
+                  <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-2xl border border-slate-100 dark:border-slate-800">
                     <div className="flex justify-between">
-                      <span className="text-slate-500">Phone:</span>
-                      <span className="font-semibold text-slate-800">{member.phone || 'N/A'}</span>
+                      <span className="text-slate-500 dark:text-slate-400">{lang === 'gu' ? 'ફોન:' : lang === 'hi' ? 'फ़ोन:' : 'Phone:'}</span>
+                      <span className="font-semibold text-slate-800 dark:text-slate-200">{member.phone || 'N/A'}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-500">Assigned Asset:</span>
-                      <span className="font-mono font-bold text-blue-700 bg-blue-50 px-1.5 py-0.2 rounded border border-blue-200">
+                      <span className="text-slate-500 dark:text-slate-400">{lang === 'gu' ? 'ફાળવેલ એસેટ:' : lang === 'hi' ? 'निर्दिष्ट एसेट:' : 'Assigned Asset:'}</span>
+                      <span className="font-mono font-bold text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-950/50 px-1.5 py-0.5 rounded-lg border border-orange-200 dark:border-orange-900/50 text-[11px]">
                         {member.assignedMachineCode || 'Floater'}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-500">Monthly Base Wage:</span>
-                      <span className="font-mono font-bold text-slate-900">
+                      <span className="text-slate-500 dark:text-slate-400">{lang === 'gu' ? 'માસિક મૂળ વેતન:' : lang === 'hi' ? 'मासिक मूल वेतन:' : 'Monthly Base Wage:'}</span>
+                      <span className="font-mono font-bold text-slate-900 dark:text-white">
                         {formatCurrency(member.monthlyBaseSalary)}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-500">Overtime Rate:</span>
-                      <span className="font-mono font-bold text-emerald-700">
+                      <span className="text-slate-500 dark:text-slate-400">{lang === 'gu' ? 'ઓવરટાઇમ દર:' : lang === 'hi' ? 'ओवरटाइम दर:' : 'Overtime Rate:'}</span>
+                      <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
                         ₹{member.overtimeHourlyRate || member.dailyOvertimeRate || 150}/hr
                       </span>
                     </div>
-                    <div className="flex justify-between border-t border-slate-200 pt-1.5 mt-1.5">
-                      <span className="text-rose-700 font-bold">Outstanding Advance:</span>
-                      <span className="font-mono font-black text-rose-600">
+                    <div className="flex justify-between border-t border-slate-200 dark:border-slate-700 pt-1.5 mt-1.5">
+                      <span className="text-rose-600 dark:text-rose-400 font-bold">{lang === 'gu' ? 'બાકી એડવાન્સ:' : lang === 'hi' ? 'बकाया अग्रिम:' : 'Outstanding Advance:'}</span>
+                      <span className="font-mono font-black text-rose-600 dark:text-rose-400">
                         {formatCurrency(member.pendingAdvanceDeduction || 0)}
                       </span>
                     </div>
                     {member.bankAccountNo && (
-                      <div className="flex justify-between text-[11px] text-slate-400">
+                      <div className="flex justify-between text-[11px] text-slate-400 dark:text-slate-500">
                         <span>Bank A/C:</span>
                         <span className="font-mono">
                           {member.bankName} (••{member.bankAccountNo.slice(-4)})
@@ -530,15 +527,15 @@ export const PayrollStaff: React.FC<Props> = ({
                 </div>
 
                 {/* Actions */}
-                <div className="pt-3 mt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                <div className="pt-3 mt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
                   <button
                     onClick={() => {
                       setSelectedStaffIdForAdvance(member.id);
                       setIsAdvanceModalOpen(true);
                     }}
-                    className="flex-1 py-1.5 px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold transition text-center"
+                    className="flex-1 min-h-[44px] py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-xs transition text-center active:scale-95 shadow-sm"
                   >
-                    + Advance
+                    {lang === 'gu' ? '+ એડવાન્સ' : lang === 'hi' ? '+ अग्रिम' : '+ Advance'}
                   </button>
 
                   <button
@@ -547,30 +544,28 @@ export const PayrollStaff: React.FC<Props> = ({
                       setCalculatorEditingRecord(undefined);
                       setIsCalculatorModalOpen(true);
                     }}
-                    className="flex-1 py-1.5 px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-300 text-xs font-bold transition text-center"
+                    className="flex-1 min-h-[44px] py-2 px-3 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-black text-xs transition text-center active:scale-95 shadow-sm"
                   >
-                    Compute Pay
+                    {lang === 'gu' ? 'પગારની ગણતરી કરો' : lang === 'hi' ? 'वेतन की गणना करें' : 'Compute Pay'}
                   </button>
 
                   <button
                     onClick={() => handleOpenEditStaff(member)}
                     title="Edit Profile"
-                    className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 transition border border-slate-200"
+                    className="min-h-[44px] min-w-[44px] flex items-center justify-center p-2 rounded-xl text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition border border-slate-200 dark:border-slate-700"
                   >
-                    <Edit2 className="w-3.5 h-3.5" />
+                    <Edit2 className="w-4 h-4" />
                   </button>
 
                   {onDeleteStaff && (
                     <button
                       onClick={() => {
-                        if (window.confirm(`Remove staff member ${member.name}?`)) {
-                          onDeleteStaff(member.id);
-                        }
+                        setDeleteStaffTarget(member);
                       }}
                       title="Delete Staff"
-                      className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 transition border border-rose-200"
+                      className="min-h-[44px] min-w-[44px] flex items-center justify-center p-2 rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-slate-800 transition border border-rose-200 dark:border-rose-900/50"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   )}
                 </div>
@@ -586,6 +581,7 @@ export const PayrollStaff: React.FC<Props> = ({
           staff={staff}
           advances={advances}
           settings={settings}
+          lang={lang}
           onOpenDisburseModal={(staffId) => {
             setSelectedStaffIdForAdvance(staffId);
             setIsAdvanceModalOpen(true);
@@ -605,6 +601,7 @@ export const PayrollStaff: React.FC<Props> = ({
           staff={staff}
           payroll={payroll}
           settings={settings}
+          lang={lang}
           onOpenCalculator={(staffId, record) => {
             setCalculatorStaffId(staffId);
             setCalculatorEditingRecord(record);
@@ -632,8 +629,8 @@ export const PayrollStaff: React.FC<Props> = ({
 
       {/* MODAL 1: ADD / EDIT STAFF */}
       {isStaffModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 overflow-y-auto">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl my-auto">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-slate-900/60 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl my-2 sm:my-auto">
             <div className="flex items-center justify-between px-6 py-4 bg-slate-900 text-white border-b border-slate-800">
               <div className="flex items-center gap-2">
                 <Users className="w-5 h-5 text-blue-400" />
@@ -659,7 +656,7 @@ export const PayrollStaff: React.FC<Props> = ({
                   placeholder="e.g. Ramesh Patel"
                   value={staffForm.name}
                   onChange={(e) => setStaffForm({ ...staffForm, name: e.target.value })}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 font-semibold focus:outline-none focus:border-blue-500"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 font-semibold focus:outline-none focus:border-orange-500"
                 />
               </div>
 
@@ -669,7 +666,7 @@ export const PayrollStaff: React.FC<Props> = ({
                   <select
                     value={staffForm.role}
                     onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-orange-500"
                   >
                     <option value="ARGO Operator">ARGO 4000 Lead Operator</option>
                     <option value="Heavy Equipment Driver">Heavy Equipment Driver</option>
@@ -687,7 +684,7 @@ export const PayrollStaff: React.FC<Props> = ({
                     placeholder="9825012345"
                     value={staffForm.phone}
                     onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-500"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-orange-500"
                   />
                 </div>
               </div>
@@ -704,7 +701,7 @@ export const PayrollStaff: React.FC<Props> = ({
                     onChange={(e) =>
                       setStaffForm({ ...staffForm, monthlyBaseSalary: parseFloat(e.target.value) || 0 })
                     }
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 font-bold focus:outline-none focus:border-blue-500"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 font-bold focus:outline-none focus:border-orange-500"
                   />
                 </div>
 
@@ -718,7 +715,7 @@ export const PayrollStaff: React.FC<Props> = ({
                     onChange={(e) =>
                       setStaffForm({ ...staffForm, dailyOvertimeRate: parseFloat(e.target.value) || 0 })
                     }
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 font-bold focus:outline-none focus:border-blue-500"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 font-bold focus:outline-none focus:border-orange-500"
                   />
                 </div>
               </div>
@@ -731,7 +728,7 @@ export const PayrollStaff: React.FC<Props> = ({
                     placeholder="ARGO-4001"
                     value={staffForm.assignedMachineCode}
                     onChange={(e) => setStaffForm({ ...staffForm, assignedMachineCode: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-500"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-orange-500"
                   />
                 </div>
 
@@ -745,7 +742,7 @@ export const PayrollStaff: React.FC<Props> = ({
                     onChange={(e) =>
                       setStaffForm({ ...staffForm, pendingAdvanceDeduction: parseFloat(e.target.value) || 0 })
                     }
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-rose-700 font-bold focus:outline-none focus:border-blue-500"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-rose-700 font-bold focus:outline-none focus:border-orange-500"
                   />
                 </div>
               </div>
@@ -764,7 +761,7 @@ export const PayrollStaff: React.FC<Props> = ({
                       placeholder="State Bank of India"
                       value={staffForm.bankName}
                       onChange={(e) => setStaffForm({ ...staffForm, bankName: e.target.value })}
-                      className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                      className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-orange-500"
                     />
                   </div>
 
@@ -777,7 +774,7 @@ export const PayrollStaff: React.FC<Props> = ({
                       placeholder="30987123456"
                       value={staffForm.bankAccountNo}
                       onChange={(e) => setStaffForm({ ...staffForm, bankAccountNo: e.target.value })}
-                      className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-500"
+                      className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-orange-500"
                     />
                   </div>
                 </div>
@@ -790,7 +787,7 @@ export const PayrollStaff: React.FC<Props> = ({
                       placeholder="SBIN0001234"
                       value={staffForm.bankIfsc}
                       onChange={(e) => setStaffForm({ ...staffForm, bankIfsc: e.target.value })}
-                      className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-500"
+                      className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-orange-500"
                     />
                   </div>
 
@@ -803,7 +800,7 @@ export const PayrollStaff: React.FC<Props> = ({
                       placeholder="XXXX-XXXX-1234"
                       value={staffForm.panAadhar}
                       onChange={(e) => setStaffForm({ ...staffForm, panAadhar: e.target.value })}
-                      className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-500"
+                      className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-orange-500"
                     />
                   </div>
                 </div>
@@ -819,7 +816,7 @@ export const PayrollStaff: React.FC<Props> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-900/20"
+                  className="px-5 py-2 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold shadow-md shadow-orange-900/20"
                 >
                   {editingStaff ? 'Update Profile' : 'Save Staff Member'}
                 </button>
@@ -858,12 +855,30 @@ export const PayrollStaff: React.FC<Props> = ({
           record={selectedPayslipForPrint}
           staffMember={staff.find((s) => s.id === selectedPayslipForPrint.staffId)}
           settings={settings}
+          lang={lang}
           onClose={() => setSelectedPayslipForPrint(null)}
           onToggleStatus={(id) => {
             if (onTogglePayrollStatus) onTogglePayrollStatus(id);
           }}
         />
       )}
+
+      {/* MODAL 5: CONFIRM DELETE STAFF */}
+      <ConfirmDeleteModal
+        isOpen={!!deleteStaffTarget}
+        title={lang === 'gu' ? 'કર્મચારી કાઢી નાખો' : lang === 'hi' ? 'कर्मचारी हटाएं' : 'Delete Staff Member'}
+        itemName={deleteStaffTarget ? `${deleteStaffTarget.name} • ${deleteStaffTarget.role} (${deleteStaffTarget.phone || 'No Phone'})` : ''}
+        isPinLocked={settings.isPinLocked}
+        masterPin={settings.masterPin}
+        lang={lang}
+        onConfirm={() => {
+          if (deleteStaffTarget && onDeleteStaff) {
+            onDeleteStaff(deleteStaffTarget.id);
+            setDeleteStaffTarget(null);
+          }
+        }}
+        onClose={() => setDeleteStaffTarget(null)}
+      />
     </div>
   );
 };

@@ -1,6 +1,7 @@
 import React, { StrictMode, Component, ErrorInfo, ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
+import { AuthGate } from './components/AuthGate';
 import './index.css';
 
 interface Props {
@@ -26,7 +27,7 @@ class ErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error('Uncaught error in ARGO ERP:', error, errorInfo);
+    console.error('Uncaught error in Adrino Constructions ERP:', error, errorInfo);
   }
 
   private handleReset = () => {
@@ -66,7 +67,7 @@ class ErrorBoundary extends Component<Props, State> {
               </button>
               <button
                 onClick={this.handleReset}
-                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 rounded-xl text-xs font-bold text-white shadow-lg shadow-blue-900/30 transition"
+                className="px-5 py-2.5 bg-orange-500 hover:bg-orange-500 rounded-xl text-xs font-bold text-white shadow-lg shadow-orange-900/30 transition"
               >
                 Reset & Restore Defaults
               </button>
@@ -83,7 +84,9 @@ class ErrorBoundary extends Component<Props, State> {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
-      <App />
+      <AuthGate>
+        <App />
+      </AuthGate>
     </ErrorBoundary>
   </StrictMode>,
 );

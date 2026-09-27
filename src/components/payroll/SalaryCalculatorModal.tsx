@@ -12,6 +12,7 @@ import {
   HelpCircle,
   PlusCircle,
 } from 'lucide-react';
+import { VoucherUploadZone } from '../VoucherUploadZone';
 
 interface Props {
   staff: StaffMember[];
@@ -47,6 +48,7 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
   const [specialAllowance, setSpecialAllowance] = useState<number>(existingRecord?.specialAllowance || 0);
   const [bonus, setBonus] = useState<number>(existingRecord?.bonusAmount || 0);
   const [advanceDeduction, setAdvanceDeduction] = useState<number>(existingRecord?.advanceDeducted || 0);
+  const [taxDeduction, setTaxDeduction] = useState<number>(existingRecord?.taxDeduction || 0);
   const [otherDeductions, setOtherDeductions] = useState<number>(existingRecord?.otherDeductions || 0);
   const [paymentStatus, setPaymentStatus] = useState<'PAID' | 'UNPAID' | 'PARTIAL'>(
     (existingRecord?.paymentStatus as any) === 'PAID' ? 'PAID' : (existingRecord?.paymentStatus as any) === 'PARTIAL' ? 'PARTIAL' : 'UNPAID'
@@ -56,6 +58,10 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
   );
   const [paymentRef, setPaymentRef] = useState<string>(existingRecord?.paymentRef || '');
   const [remarks, setRemarks] = useState<string>(existingRecord?.remarks || '');
+  const [voucherUrl, setVoucherUrl] = useState<string | undefined>(existingRecord?.voucherUrl);
+  const [voucherName, setVoucherName] = useState<string | undefined>(existingRecord?.voucherName);
+  const [voucherType, setVoucherType] = useState<string | undefined>(existingRecord?.voucherType);
+  const [voucherSize, setVoucherSize] = useState<number | undefined>(existingRecord?.voucherSize);
 
   const selectedStaff = staff.find((s) => s.id === staffId);
 
@@ -76,7 +82,23 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
   const earnedBasicWage = Math.round(dailyRate * presentDays);
   const overtimePay = Math.round(overtimeHours * overtimeRate);
   const grossSalary = earnedBasicWage + overtimePay + foodBatta + specialAllowance + bonus;
-  const totalDeductions = advanceDeduction + otherDeductions;
+
+  // Auto-calculate tax based on gross salary if not editing an existing record, or if taxSlabs exist
+  useEffect(() => {
+    if (!existingRecord && settings.taxSlabs && settings.taxSlabs.length > 0) {
+      let applicableTax = 0;
+      for (const slab of settings.taxSlabs) {
+        if (grossSalary >= slab.minSalary && (slab.maxSalary === null || grossSalary <= slab.maxSalary)) {
+          applicableTax = slab.isPercentage ? Math.round(grossSalary * (slab.deductionAmount / 100)) : slab.deductionAmount;
+          // Continue loop or break based on how slabs are structured. Assuming mutually exclusive slabs.
+          break;
+        }
+      }
+      setTaxDeduction(applicableTax);
+    }
+  }, [grossSalary, settings.taxSlabs, existingRecord]);
+
+  const totalDeductions = advanceDeduction + taxDeduction + otherDeductions;
   const netPayable = Math.max(0, grossSalary - totalDeductions);
 
   // Format month name for display e.g. "August 2026"
@@ -129,6 +151,10 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
       bankIfsc: selectedStaff.bankIfsc,
       bankName: selectedStaff.bankName,
       remarks: remarks || `Computed for ${salaryPeriodFormatted}`,
+      voucherUrl,
+      voucherName,
+      voucherType,
+      voucherSize,
     };
 
     onSaveRecord(newRecord, advanceDeduction);
@@ -136,8 +162,8 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur-sm p-4 overflow-y-auto">
-      <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl my-auto">
+    <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-slate-900/70 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto">
+      <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl my-2 sm:my-auto">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 bg-slate-900 text-white border-b border-slate-800">
           <div className="flex items-center gap-2">
@@ -171,7 +197,7 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
                 value={staffId}
                 disabled={!!existingRecord}
                 onChange={(e) => setStaffId(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 font-semibold focus:outline-none focus:border-blue-500 disabled:opacity-70"
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 font-semibold focus:outline-none focus:border-orange-500 disabled:opacity-70"
               >
                 {staff.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -190,7 +216,7 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
                 required
                 value={month}
                 onChange={(e) => setMonth(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-bold text-slate-900 focus:outline-none focus:border-blue-500"
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-bold text-slate-900 focus:outline-none focus:border-orange-500"
               />
             </div>
           </div>
@@ -201,7 +227,7 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
               <div>
                 <span className="font-bold text-slate-900">{selectedStaff.name}</span> •{' '}
                 <span className="text-slate-600 font-medium">{selectedStaff.role}</span> • Machine:{' '}
-                <span className="font-mono font-bold text-blue-700">{selectedStaff.assignedMachineCode || 'Floater'}</span>
+                <span className="font-mono font-bold text-orange-600">{selectedStaff.assignedMachineCode || 'Floater'}</span>
               </div>
               <div className="flex items-center gap-3 font-mono">
                 <span className="text-slate-500">
@@ -216,8 +242,8 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
 
           {/* Section 1: Attendance & Base Wage */}
           <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50 space-y-3">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-blue-800 flex items-center gap-1.5">
-              <Calendar className="w-3.5 h-3.5 text-blue-600" />
+            <h4 className="text-xs font-bold uppercase tracking-wider text-orange-800 flex items-center gap-1.5">
+              <Calendar className="w-3.5 h-3.5 text-orange-500" />
               1. Attendance & Base Salary Computation
             </h4>
 
@@ -232,7 +258,7 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
                   required
                   value={baseSalary}
                   onChange={(e) => setBaseSalary(parseFloat(e.target.value) || 0)}
-                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-blue-500"
+                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-orange-500"
                 />
               </div>
 
@@ -247,7 +273,7 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
                   required
                   value={totalDaysInMonth}
                   onChange={(e) => setTotalDaysInMonth(parseInt(e.target.value) || 30)}
-                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:border-blue-500"
+                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:border-orange-500"
                 />
               </div>
 
@@ -262,12 +288,12 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
                   required
                   value={presentDays}
                   onChange={(e) => setPresentDays(parseInt(e.target.value) || 0)}
-                  className="w-full bg-white border border-blue-400 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-blue-950 focus:outline-none focus:border-blue-600"
+                  className="w-full bg-white border border-blue-400 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-blue-950 focus:outline-none focus:border-orange-500"
                 />
               </div>
             </div>
 
-            <div className="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-xs flex justify-between items-center text-blue-900">
+            <div className="p-2.5 rounded-lg bg-orange-50 border border-orange-200 text-xs flex justify-between items-center text-orange-900">
               <span>
                 Earned Wage: <strong>{presentDays} days</strong> @ {formatCurrency(dailyRate)}/day
                 (Absent: {absentDays}d)
@@ -294,7 +320,7 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
                   step="0.5"
                   value={overtimeHours}
                   onChange={(e) => setOvertimeHours(parseFloat(e.target.value) || 0)}
-                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 font-bold focus:outline-none focus:border-blue-500"
+                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 font-bold focus:outline-none focus:border-orange-500"
                 />
               </div>
 
@@ -307,7 +333,7 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
                   min="0"
                   value={overtimeRate}
                   onChange={(e) => setOvertimeRate(parseFloat(e.target.value) || 0)}
-                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 font-bold focus:outline-none focus:border-blue-500"
+                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 font-bold focus:outline-none focus:border-orange-500"
                 />
               </div>
 
@@ -320,7 +346,7 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
                   min="0"
                   value={foodBatta}
                   onChange={(e) => setFoodBatta(parseFloat(e.target.value) || 0)}
-                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-500"
+                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-orange-500"
                 />
               </div>
 
@@ -333,7 +359,7 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
                   min="0"
                   value={bonus}
                   onChange={(e) => setBonus(parseFloat(e.target.value) || 0)}
-                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-500"
+                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-orange-500"
                 />
               </div>
             </div>
@@ -361,7 +387,7 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => setAdvanceDeduction(selectedStaff.pendingAdvanceDeduction || 0)}
-                      className="text-[10px] text-blue-700 hover:underline font-bold"
+                      className="text-[10px] text-orange-600 hover:underline font-bold"
                     >
                       Deduct Full (₹{selectedStaff.pendingAdvanceDeduction})
                     </button>
@@ -388,7 +414,7 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
                   min="0"
                   value={otherDeductions}
                   onChange={(e) => setOtherDeductions(parseFloat(e.target.value) || 0)}
-                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-500"
+                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-orange-500"
                 />
               </div>
             </div>
@@ -425,7 +451,7 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
                 <select
                   value={paymentStatus}
                   onChange={(e) => setPaymentStatus(e.target.value as any)}
-                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-bold text-slate-900 focus:outline-none focus:border-blue-500"
+                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-bold text-slate-900 focus:outline-none focus:border-orange-500"
                 >
                   <option value="UNPAID">UNPAID (Pending Month End)</option>
                   <option value="PAID">PAID (Disbursed & Settle Ledger)</option>
@@ -440,7 +466,7 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
                 <select
                   value={paymentMode}
                   onChange={(e) => setPaymentMode(e.target.value as any)}
-                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-orange-500"
                 >
                   <option value="Bank Transfer (NEFT/RTGS)">Bank Transfer (NEFT/RTGS)</option>
                   <option value="Cash">Cash (Site Petty Cash)</option>
@@ -458,7 +484,7 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
                   placeholder="e.g. NEFT-SBI-49102"
                   value={paymentRef}
                   onChange={(e) => setPaymentRef(e.target.value)}
-                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-500"
+                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-orange-500"
                 />
               </div>
             </div>
@@ -472,7 +498,25 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
                 placeholder="e.g. Cleared with full night shift overtime & batta."
                 value={remarks}
                 onChange={(e) => setRemarks(e.target.value)}
-                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-orange-500 mb-4"
+              />
+            </div>
+            
+            {/* Voucher Upload Zone */}
+            <div className="pt-2 border-t border-slate-100">
+              <VoucherUploadZone
+                voucherUrl={voucherUrl}
+                voucherName={voucherName}
+                voucherType={voucherType}
+                voucherSize={voucherSize}
+                onVoucherChange={(data) => {
+                  setVoucherUrl(data.voucherUrl);
+                  setVoucherName(data.voucherName);
+                  setVoucherType(data.voucherType);
+                  setVoucherSize(data.voucherSize);
+                }}
+                label="Upload Salary Transfer Receipt / Voucher Proof"
+                subLabel="Attach bank transfer screenshot, signed physical voucher, or NEFT/RTGS PDF"
               />
             </div>
           </div>
@@ -488,7 +532,7 @@ export const SalaryCalculatorModal: React.FC<Props> = ({
             </button>
             <button
               type="submit"
-              className="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-900/20 transition active:scale-95 flex items-center gap-1.5"
+              className="px-5 py-2 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold shadow-md shadow-orange-900/20 transition active:scale-95 flex items-center gap-1.5"
             >
               <CheckCircle2 className="w-4 h-4" />
               {existingRecord ? 'Save Salary Updates' : 'Save & Generate Payslip'}

@@ -1,4 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { db } from './lib/firebase';
+import { performCloudBackup } from './lib/backupService';
 import {
   ERPState,
   Language,
@@ -14,23 +18,34 @@ import {
   SparePart,
   CompanySettings,
   EmiPaymentRecord,
+  AssetCategoryBudget,
+  PartnerMaintenanceExpense
 } from './types/erp';
 import { initialERPData } from './data/mockInitialData';
-import { getTranslation } from './utils/translations';
+import { SplashAnimation } from './components/SplashAnimation';
+import { getTranslation, t } from './utils/translations';
+import { setActiveLanguage, getActiveLanguage } from './utils/formatters';
+import { Settings } from 'lucide-react';
 import { Navbar } from './components/Navbar';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { DashboardOverview } from './components/DashboardOverview';
 import { MasterLedger } from './components/MasterLedger';
+import { LoginPage } from './components/LoginPage';
 import { FleetAssets } from './components/FleetAssets';
 import { MaintenanceParts } from './components/MaintenanceParts';
 import { ClientContracts } from './components/ClientContracts';
 import { PayrollStaff } from './components/PayrollStaff';
 import { LoansPartnerEquity } from './components/LoansPartnerEquity';
 import { EMILedger } from './components/EMILedger';
+import { ProjectBudgeting } from './components/ProjectBudgeting';
+import { DocumentVault } from './components/DocumentVault';
 import { MachineQrModal } from './components/MachineQrModal';
 import { PaymentReceiptModal } from './components/PaymentReceiptModal';
 import { SecurityBrandingModal } from './components/SecurityBrandingModal';
 import { InvoicePrintModal } from './components/InvoicePrintModal';
-import { FleetAdvisorModal } from './components/FleetAdvisorModal';
+import { MobileBottomNav } from './components/MobileBottomNav';
+import { MobileQuickActionSheet } from './components/MobileQuickActionSheet';
+import { MobileNavDrawer } from './components/MobileNavDrawer';
 import {
   LayoutDashboard,
   BookOpen,
@@ -43,7 +58,9 @@ import {
   Activity,
   ShieldCheck,
   CreditCard,
-  QrCode
+  QrCode,
+  Target,
+  FolderOpen
 } from 'lucide-react';
 
 function sanitizeERPData(raw: any): ERPState {
@@ -53,66 +70,254 @@ function sanitizeERPData(raw: any): ERPState {
       ...initialERPData.settings,
       ...(raw.settings || {}),
     },
-    machines: Array.isArray(raw.machines) && raw.machines.length > 0 ? raw.machines : initialERPData.machines,
+    machines: Array.isArray(raw.machines) ? raw.machines : initialERPData.machines,
     hmrLogs: Array.isArray(raw.hmrLogs) ? raw.hmrLogs : (initialERPData.hmrLogs || []),
-    spareParts: Array.isArray(raw.spareParts) && raw.spareParts.length > 0 ? raw.spareParts : initialERPData.spareParts,
-    maintenanceJobs: Array.isArray(raw.maintenanceJobs) && raw.maintenanceJobs.length > 0
+    spareParts: Array.isArray(raw.spareParts) ? raw.spareParts : initialERPData.spareParts,
+    maintenanceJobs: Array.isArray(raw.maintenanceJobs)
       ? raw.maintenanceJobs
-      : Array.isArray(raw.jobCards) && raw.jobCards.length > 0
+      : Array.isArray(raw.jobCards)
       ? raw.jobCards
       : (initialERPData.jobCards || initialERPData.maintenanceJobs || []),
-    jobCards: Array.isArray(raw.jobCards) && raw.jobCards.length > 0
+    jobCards: Array.isArray(raw.jobCards)
       ? raw.jobCards
-      : Array.isArray(raw.maintenanceJobs) && raw.maintenanceJobs.length > 0
+      : Array.isArray(raw.maintenanceJobs)
       ? raw.maintenanceJobs
       : (initialERPData.jobCards || initialERPData.maintenanceJobs || []),
-    staff: Array.isArray(raw.staff) && raw.staff.length > 0 ? raw.staff : initialERPData.staff,
-    payroll: Array.isArray(raw.payroll) && raw.payroll.length > 0 ? raw.payroll : (initialERPData.payroll || []),
-    advances: Array.isArray(raw.advances) && raw.advances.length > 0 ? raw.advances : (initialERPData.advances || []),
-    contracts: Array.isArray(raw.contracts) && raw.contracts.length > 0 ? raw.contracts : initialERPData.contracts,
-    invoices: Array.isArray(raw.invoices) && raw.invoices.length > 0 ? raw.invoices : initialERPData.invoices,
-    loans: Array.isArray(raw.loans) && raw.loans.length > 0 ? raw.loans : initialERPData.loans,
-    partners: Array.isArray(raw.partners) && raw.partners.length > 0 ? raw.partners : initialERPData.partners,
-    ledger: Array.isArray(raw.ledger) && raw.ledger.length > 0 ? raw.ledger : initialERPData.ledger,
+    staff: Array.isArray(raw.staff) ? raw.staff : initialERPData.staff,
+    payroll: Array.isArray(raw.payroll) ? raw.payroll : (initialERPData.payroll || []),
+    advances: Array.isArray(raw.advances) ? raw.advances : (initialERPData.advances || []),
+    contracts: Array.isArray(raw.contracts) ? raw.contracts : initialERPData.contracts,
+    invoices: Array.isArray(raw.invoices) ? raw.invoices : initialERPData.invoices,
+    loans: Array.isArray(raw.loans) ? raw.loans : initialERPData.loans,
+    emiHistory: Array.isArray(raw.emiHistory) ? raw.emiHistory : (initialERPData.emiHistory || []),
+    partners: Array.isArray(raw.partners) ? raw.partners : initialERPData.partners,
+    partnerMaintenanceExpenses: Array.isArray(raw.partnerMaintenanceExpenses)
+      ? raw.partnerMaintenanceExpenses
+      : (initialERPData.partnerMaintenanceExpenses || []),
+    ledger: Array.isArray(raw.ledger) ? raw.ledger : initialERPData.ledger,
   };
 }
 
 export const App: React.FC = () => {
-  // Initialize state from localStorage or initialERPData with sanitization
+  const [showSplash, setShowSplash] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+
+  // Cloud Sync State
   const [data, setData] = useState<ERPState>(() => {
     try {
       const saved = localStorage.getItem('argo_erp_master_v1');
-      if (saved) {
-        return sanitizeERPData(JSON.parse(saved));
-      }
-    } catch (e) {
-      console.error('Error loading local state:', e);
-    }
+      if (saved) return sanitizeERPData(JSON.parse(saved));
+    } catch (e) { console.error('Error loading local state:', e); }
     return sanitizeERPData(initialERPData);
   });
+  const [isDataLoaded, setIsDataLoaded] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const isInitialMount = useRef(true);
+
+  // Firestore Live Sync
+  useEffect(() => {
+    const docRef = doc(db, 'erp', 'master_v1');
+    const unsubscribe = onSnapshot(docRef, (snapshot) => {
+      setIsSyncing(true);
+      if (snapshot.exists()) {
+        const remoteData = snapshot.data() as ERPState;
+        // Ignore the snapshot if it was triggered by our own local write
+        if (!snapshot.metadata.hasPendingWrites) {
+          setData(sanitizeERPData(remoteData));
+          try {
+            localStorage.setItem('argo_erp_master_v1', JSON.stringify(remoteData));
+          } catch (e) {}
+        }
+      } else {
+        const cleanInitial = JSON.parse(JSON.stringify(sanitizeERPData(initialERPData)));
+        setDoc(docRef, cleanInitial).catch(console.error);
+      }
+      setIsDataLoaded(true);
+      setTimeout(() => setIsSyncing(false), 500);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // Sync to local storage & Firestore when data changes
+  useEffect(() => {
+    if (isInitialMount.current) {
+      isInitialMount.current = false;
+      return;
+    }
+    try {
+      localStorage.setItem('argo_erp_master_v1', JSON.stringify(data));
+      if (isDataLoaded) {
+        setIsSyncing(true);
+        // Push local changes to Firestore, stripping any undefined values via JSON parsing
+        const cleanData = JSON.parse(JSON.stringify(data));
+        setDoc(doc(db, 'erp', 'master_v1'), cleanData)
+          .catch(console.error)
+          .finally(() => {
+            setTimeout(() => setIsSyncing(false), 800);
+          });
+      }
+    } catch (e) {
+      console.error('Error persisting state:', e);
+    }
+  }, [data, isDataLoaded]);
+
+  // Automated Daily Cloud Backup
+  useEffect(() => {
+    if (!isDataLoaded || !data.settings.firebaseBackupEnabled) return;
+
+    const checkAndRunBackup = async () => {
+      try {
+        const lastBackupStr = data.settings.lastBackupDate;
+        let shouldBackup = false;
+
+        if (!lastBackupStr) {
+          shouldBackup = true;
+        } else {
+          const lastBackup = new Date(lastBackupStr);
+          const now = new Date();
+          const diffHours = (now.getTime() - lastBackup.getTime()) / (1000 * 60 * 60);
+          if (diffHours >= 24) {
+            shouldBackup = true;
+          }
+        }
+
+        if (shouldBackup) {
+          console.log('Initiating automated ERP cloud backup...');
+          const newDateStr = await performCloudBackup(data);
+          console.log('Backup successful:', newDateStr);
+          setData((prev) => ({
+            ...prev,
+            settings: {
+              ...prev.settings,
+              lastBackupDate: newDateStr,
+            },
+          }));
+        }
+      } catch (err) {
+        console.error('Automated backup failed:', err);
+      }
+    };
+
+    checkAndRunBackup();
+  }, [data.settings.firebaseBackupEnabled, data.settings.lastBackupDate, isDataLoaded, data]);
+
+  // Apply Theme
+  useEffect(() => {
+    const theme = data.settings.syncThemeToCloud 
+      ? (data.settings.theme || 'light') 
+      : (localStorage.getItem('argo_local_theme') || data.settings.theme || 'light');
+    const root = window.document.documentElement;
+    
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else if (theme === 'light') {
+      root.classList.remove('dark');
+    } else if (theme === 'system') {
+      const systemTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      if (systemTheme === 'dark') {
+        root.classList.add('dark');
+      } else {
+        root.classList.remove('dark');
+      }
+    }
+  }, [data.settings.theme, data.settings.syncThemeToCloud]);
 
   const [activeTab, setActiveTab] = useState<string>('overview');
-  const [lang, setLang] = useState<Language>('en');
+  const [lang, setLangState] = useState<Language>(() => data.settings.language || getActiveLanguage() || 'gu');
   const [globalSearch, setGlobalSearch] = useState<string>('');
+  const [isBottomNavVisible, setIsBottomNavVisible] = useState<boolean>(true);
+  const lastScrollTopRef = useRef<number>(0);
+
+  const setLang = (newLang: Language) => {
+    setLangState(newLang);
+    setActiveLanguage(newLang);
+    setData((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        language: newLang,
+      },
+    }));
+  };
+
+  useEffect(() => {
+    if (data.settings.language && data.settings.language !== lang) {
+      setLangState(data.settings.language);
+      setActiveLanguage(data.settings.language);
+    }
+  }, [data.settings.language]);
+
+  useEffect(() => {
+    setActiveLanguage(lang);
+  }, [lang]);
+
+  // Reset navigation visibility on tab change
+  useEffect(() => {
+    setIsBottomNavVisible(true);
+    lastScrollTopRef.current = 0;
+  }, [activeTab]);
+
+  const handleMainScroll = (e: React.UIEvent<HTMLElement>) => {
+    const currentScrollTop = e.currentTarget.scrollTop;
+    const delta = currentScrollTop - lastScrollTopRef.current;
+
+    // When near top (first 40px), keep nav visible
+    if (currentScrollTop < 40) {
+      setIsBottomNavVisible(true);
+    } else if (delta > 8) {
+      // User scrolling DOWN -> hide nav to maximize view area
+      setIsBottomNavVisible(false);
+    } else if (delta < -8) {
+      // User scrolling UP -> show nav for quick access
+      setIsBottomNavVisible(true);
+    }
+
+    lastScrollTopRef.current = currentScrollTop;
+  };
 
   // Modals state
   const [isBrandingModalOpen, setIsBrandingModalOpen] = useState<boolean>(false);
-  const [isAdvisorModalOpen, setIsAdvisorModalOpen] = useState<boolean>(false);
   const [isInvoicePrintOpen, setIsInvoicePrintOpen] = useState<boolean>(false);
   const [selectedInvoiceForPrint, setSelectedInvoiceForPrint] = useState<Invoice | null>(null);
-  
+  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState<boolean>(false);
+  const [isQuickActionSheetOpen, setIsQuickActionSheetOpen] = useState<boolean>(false);
+  const [pendingAction, setPendingAction] = useState<{ action: string; timestamp: number } | null>(null);
+
+  const handleUniversalAction = (actionKey: string) => {
+    setPendingAction({ action: actionKey, timestamp: Date.now() });
+    if (
+      actionKey === 'new_voucher' ||
+      actionKey === 'new_expense' ||
+      actionKey === 'new_income' ||
+      false
+    ) {
+      setActiveTab('ledger');
+    } else if (
+      actionKey === 'new_hmr' ||
+      actionKey === 'new_asset' ||
+      actionKey === 'new_machine'
+    ) {
+      setActiveTab('fleet');
+    } else if (actionKey === 'new_invoice' || actionKey === 'new_contract') {
+      setActiveTab('contracts');
+    } else if (
+      actionKey === 'new_maintenance' ||
+      actionKey === 'new_job_card' ||
+      actionKey === 'new_spare_part'
+    ) {
+      setActiveTab('maintenance');
+    } else if (actionKey === 'new_advance' || actionKey === 'new_staff') {
+      setActiveTab('payroll');
+    } else if (actionKey === 'vault') {
+      setActiveTab('vault');
+    } else {
+      setActiveTab(actionKey);
+    }
+  };
+   
   // Requirement 1 & 4 Modals
   const [selectedMachineForQr, setSelectedMachineForQr] = useState<MachineAsset | null>(null);
   const [selectedVoucherForReceipt, setSelectedVoucherForReceipt] = useState<LedgerTransaction | null>(null);
-
-  // Sync to local storage
-  useEffect(() => {
-    try {
-      localStorage.setItem('argo_erp_master_v1', JSON.stringify(data));
-    } catch (e) {
-      console.error('Error persisting state to localStorage:', e);
-    }
-  }, [data]);
 
   // Compute live net profit for partner distribution with safe fallbacks
   const ledgerList = data.ledger || [];
@@ -566,9 +771,12 @@ export const App: React.FC = () => {
       }
 
       let updatedLedger = prev.ledger;
-      if (record.paymentStatus === 'PAID') {
+      const txId = `tx-pay-${record.id}`;
+      const existingTxIdx = updatedLedger.findIndex((tx) => tx.id === txId);
+
+      if (record.approvalStatus === 'APPROVED' && record.paymentStatus === 'PAID') {
         const payTx: LedgerTransaction = {
-          id: `tx-pay-${record.id}`,
+          id: txId,
           serialRef: record.slipNumber || `PAY-${Date.now().toString().slice(-4)}`,
           date: record.paymentDate || new Date().toISOString().split('T')[0],
           type: 'EXPENSE',
@@ -581,13 +789,20 @@ export const App: React.FC = () => {
           referenceNo: record.paymentRef || record.slipNumber,
           narration: `Monthly net wage settlement for ${record.staffName} (${record.salaryPeriod || record.month}). Gross: ₹${(record.grossSalary || record.baseSalary).toLocaleString()}, Advance Deducted: ₹${(record.advanceDeducted || 0).toLocaleString()}.`,
           isVerified: true,
+          voucherUrl: record.voucherUrl,
+          voucherName: record.voucherName,
+          voucherType: record.voucherType,
+          voucherSize: record.voucherSize,
         };
-
-        const existingTxIdx = updatedLedger.findIndex((tx) => tx.id === `tx-pay-${record.id}`);
+        
         if (existingTxIdx >= 0) {
           updatedLedger[existingTxIdx] = payTx;
         } else {
           updatedLedger = [payTx, ...updatedLedger];
+        }
+      } else {
+        if (existingTxIdx >= 0) {
+          updatedLedger.splice(existingTxIdx, 1);
         }
       }
 
@@ -661,7 +876,8 @@ export const App: React.FC = () => {
           otherDeductions: 0,
           totalDeductions: advanceDeduct,
           netSalaryPaid,
-          paymentStatus: 'PAID',
+          approvalStatus: 'DRAFT',
+          paymentStatus: 'PENDING',
           paymentDate: new Date().toISOString().split('T')[0],
           paymentMode: 'Bank Transfer (NEFT/RTGS)',
           paymentRef: `NEFT-BATCH-${st.id.slice(-3)}`,
@@ -704,22 +920,6 @@ export const App: React.FC = () => {
           });
         }
 
-        const payTx: LedgerTransaction = {
-          id: `tx-pay-${newRecord.id}`,
-          serialRef: slipNumber,
-          date: new Date().toISOString().split('T')[0],
-          type: 'EXPENSE',
-          category: 'Operator & Driver Wages',
-          partyName: `${st.name} (Salary ${periodLabel})`,
-          partyType: 'staff',
-          partyId: st.id,
-          amount: netSalaryPaid,
-          paymentMode: 'Bank Transfer (NEFT/RTGS)',
-          referenceNo: newRecord.paymentRef,
-          narration: `Automated batch wage run for ${st.name} (${periodLabel}). Gross: ₹${grossSalary.toLocaleString()}, Adv Ded: ₹${advanceDeduct.toLocaleString()}.`,
-          isVerified: true,
-        };
-        currentLedger.unshift(payTx);
       });
 
       return {
@@ -733,20 +933,112 @@ export const App: React.FC = () => {
   };
 
   const handleTogglePayrollStatus = (id: string) => {
-    setData((prev) => ({
-      ...prev,
-      payroll: (prev.payroll || []).map((p) => {
-        if (p.id === id) {
-          const newStatus = p.paymentStatus === 'PAID' ? 'PENDING' : 'PAID';
-          return {
-            ...p,
-            paymentStatus: newStatus as 'PAID' | 'PENDING',
-            paymentDate: newStatus === 'PAID' ? new Date().toISOString().split('T')[0] : undefined,
+    setData((prev) => {
+      const payroll = [...(prev.payroll || [])];
+      let updatedLedger = [...prev.ledger];
+      
+      const recordIdx = payroll.findIndex(p => p.id === id);
+      if (recordIdx >= 0) {
+        const p = payroll[recordIdx];
+        const newStatus = p.paymentStatus === 'PAID' ? 'PENDING' : 'PAID';
+        const updatedRecord = {
+          ...p,
+          paymentStatus: newStatus as 'PAID' | 'PENDING',
+          paymentDate: newStatus === 'PAID' ? new Date().toISOString().split('T')[0] : undefined,
+        };
+        payroll[recordIdx] = updatedRecord;
+
+        const txId = `tx-pay-${p.id}`;
+        const existingTxIdx = updatedLedger.findIndex((tx) => tx.id === txId);
+
+        if (updatedRecord.approvalStatus === 'APPROVED' && updatedRecord.paymentStatus === 'PAID') {
+          const payTx: LedgerTransaction = {
+            id: txId,
+            serialRef: updatedRecord.slipNumber || `PAY-${Date.now().toString().slice(-4)}`,
+            date: updatedRecord.paymentDate || new Date().toISOString().split('T')[0],
+            type: 'EXPENSE',
+            category: 'Operator & Driver Wages',
+            partyName: `${updatedRecord.staffName} (Salary ${updatedRecord.salaryPeriod || updatedRecord.month})`,
+            partyType: 'staff',
+            partyId: updatedRecord.staffId,
+            amount: updatedRecord.netSalaryPaid,
+            paymentMode: (updatedRecord.paymentMode as any) || 'Bank Transfer (NEFT/RTGS)',
+            referenceNo: updatedRecord.paymentRef || updatedRecord.slipNumber,
+            narration: `Monthly net wage settlement for ${updatedRecord.staffName} (${updatedRecord.salaryPeriod || updatedRecord.month}).`,
+            isVerified: true,
           };
+          if (existingTxIdx >= 0) {
+            updatedLedger[existingTxIdx] = { ...updatedLedger[existingTxIdx], ...payTx };
+          } else {
+            updatedLedger = [payTx, ...updatedLedger];
+          }
+        } else {
+          if (existingTxIdx >= 0) {
+            updatedLedger.splice(existingTxIdx, 1);
+          }
         }
-        return p;
-      }),
-    }));
+      }
+
+      return {
+        ...prev,
+        payroll,
+        ledger: updatedLedger
+      };
+    });
+  };
+
+  const handleTogglePayrollApproval = (id: string) => {
+    setData((prev) => {
+      const payroll = [...(prev.payroll || [])];
+      let updatedLedger = [...prev.ledger];
+      
+      const recordIdx = payroll.findIndex(p => p.id === id);
+      if (recordIdx >= 0) {
+        const p = payroll[recordIdx];
+        const newApprovalStatus = p.approvalStatus === 'APPROVED' ? 'DRAFT' : 'APPROVED';
+        const updatedRecord = {
+          ...p,
+          approvalStatus: newApprovalStatus as 'DRAFT' | 'APPROVED',
+        };
+        payroll[recordIdx] = updatedRecord;
+
+        const txId = `tx-pay-${p.id}`;
+        const existingTxIdx = updatedLedger.findIndex((tx) => tx.id === txId);
+
+        if (updatedRecord.approvalStatus === 'APPROVED' && updatedRecord.paymentStatus === 'PAID') {
+          const payTx: LedgerTransaction = {
+            id: txId,
+            serialRef: updatedRecord.slipNumber || `PAY-${Date.now().toString().slice(-4)}`,
+            date: updatedRecord.paymentDate || new Date().toISOString().split('T')[0],
+            type: 'EXPENSE',
+            category: 'Operator & Driver Wages',
+            partyName: `${updatedRecord.staffName} (Salary ${updatedRecord.salaryPeriod || updatedRecord.month})`,
+            partyType: 'staff',
+            partyId: updatedRecord.staffId,
+            amount: updatedRecord.netSalaryPaid,
+            paymentMode: (updatedRecord.paymentMode as any) || 'Bank Transfer (NEFT/RTGS)',
+            referenceNo: updatedRecord.paymentRef || updatedRecord.slipNumber,
+            narration: `Monthly net wage settlement for ${updatedRecord.staffName} (${updatedRecord.salaryPeriod || updatedRecord.month}).`,
+            isVerified: true,
+          };
+          if (existingTxIdx >= 0) {
+            updatedLedger[existingTxIdx] = { ...updatedLedger[existingTxIdx], ...payTx };
+          } else {
+            updatedLedger = [payTx, ...updatedLedger];
+          }
+        } else {
+          if (existingTxIdx >= 0) {
+            updatedLedger.splice(existingTxIdx, 1);
+          }
+        }
+      }
+
+      return {
+        ...prev,
+        payroll,
+        ledger: updatedLedger
+      };
+    });
   };
 
   const handleDeletePayrollRecord = (id: string) => {
@@ -761,6 +1053,13 @@ export const App: React.FC = () => {
     setData((prev) => ({
       ...prev,
       loans: [newLoan, ...prev.loans],
+    }));
+  };
+
+  const handleUpdateLoan = (updatedLoan: AssetLoan) => {
+    setData((prev) => ({
+      ...prev,
+      loans: prev.loans.map((l) => (l.id === updatedLoan.id ? updatedLoan : l)),
     }));
   };
 
@@ -785,20 +1084,131 @@ export const App: React.FC = () => {
     }));
   };
 
-  const handleRecordEmiPayment = (loanId: string) => {
+  // Record an EMI Payment (can be DRAFT or APPROVED)
+  const handleRecordEmiPayment = (payment: EmiPaymentRecord, loanId: string) => {
     setData((prev) => {
       const targetLoan = prev.loans.find((l) => l.id === loanId);
-      if (!targetLoan) return prev;
+      const isDraft = payment.status === 'DRAFT';
 
-      const emiAmt = targetLoan.monthlyEmiAmount || 0;
-      const updatedPaidCount = (targetLoan.paidEmisCount || 0) + 1;
-      const updatedBalance = Math.max(0, (targetLoan.remainingBalance || 0) - emiAmt);
+      let updatedLoans = prev.loans;
+      let updatedLedger = prev.ledger;
 
-      const nextDue = new Date(targetLoan.nextEmiDueDate || '2026-09-05');
+      if (!isDraft) {
+        // If approved/posted directly:
+        const emiAmt = Number(payment.amount) || 0;
+        const currentPaid = targetLoan?.paidEmisCount || targetLoan?.totalPaidEmis || 0;
+        const updatedPaidCount = currentPaid + 1;
+        const currentBal = targetLoan?.remainingBalance ?? (targetLoan?.principalAmount || 0);
+        const updatedBalance = Math.max(0, currentBal - emiAmt);
+
+        const nextDue = new Date(targetLoan?.nextEmiDueDate || '2026-09-05');
+        nextDue.setMonth(nextDue.getMonth() + 1);
+
+        updatedLoans = prev.loans.map((l) =>
+          l.id === loanId
+            ? {
+                ...l,
+                paidEmisCount: updatedPaidCount,
+                remainingBalance: updatedBalance,
+                nextEmiDueDate: nextDue.toISOString().split('T')[0],
+                status: updatedBalance <= 0 ? ('closed' as const) : ('active' as const),
+              }
+            : l
+        );
+
+        const emiTx: LedgerTransaction = {
+          id: `tx-emi-${payment.id}`,
+          serialRef: payment.voucherNo || payment.voucherNumber || `EMI-${Date.now().toString().slice(-4)}`,
+          date: payment.date || payment.paymentDate || new Date().toISOString().split('T')[0],
+          type: 'EXPENSE',
+          category: 'Asset Loan EMI',
+          partyName: `${targetLoan?.financerName || 'Financier'} (Loan A/c ${targetLoan?.loanAccountNo})`,
+          machineId: targetLoan?.machineId,
+          amount: emiAmt,
+          paymentMode: (payment.paymentMode as any) || 'Bank Transfer (NEFT/RTGS)',
+          referenceNo: payment.bankRef || payment.referenceNo,
+          narration: `Asset EMI installment (#${updatedPaidCount}) paid for ${targetLoan?.machineCode || 'Asset'}. Principal: ₹${(payment.principalComponent || payment.principalPortion || 0).toLocaleString()}, Interest: ₹${(payment.interestComponent || payment.interestPortion || 0).toLocaleString()}.${payment.remarks ? ' ' + payment.remarks : ''}`,
+          isVerified: true,
+          voucherUrl: payment.voucherUrl,
+          voucherName: payment.voucherName,
+          voucherType: payment.voucherType,
+          voucherSize: payment.voucherSize,
+        };
+
+        updatedLedger = [emiTx, ...prev.ledger];
+      }
+
+      return {
+        ...prev,
+        loans: updatedLoans,
+        emiHistory: [payment, ...(prev.emiHistory || [])],
+        ledger: updatedLedger,
+      };
+    });
+  };
+
+  // Update a Draft EMI Payment (or edit existing payment details and attached receipts)
+  const handleUpdateEmiPayment = (updatedPayment: EmiPaymentRecord) => {
+    setData((prev) => {
+      const updatedHistory = (prev.emiHistory || []).map((p) =>
+        p.id === updatedPayment.id ? updatedPayment : p
+      );
+
+      let updatedLedger = prev.ledger;
+      const txId = `tx-emi-${updatedPayment.id}`;
+      const existingTxIdx = updatedLedger.findIndex(
+        (tx) => tx.id === txId || tx.serialRef === updatedPayment.voucherNumber
+      );
+
+      if (existingTxIdx >= 0) {
+        updatedLedger = [...prev.ledger];
+        updatedLedger[existingTxIdx] = {
+          ...updatedLedger[existingTxIdx],
+          amount: updatedPayment.amount,
+          date: updatedPayment.paymentDate || updatedPayment.date || updatedLedger[existingTxIdx].date,
+          paymentMode: (updatedPayment.paymentMode as any) || updatedLedger[existingTxIdx].paymentMode,
+          referenceNo: updatedPayment.referenceNo || updatedPayment.bankRef,
+          narration: updatedPayment.remarks || updatedLedger[existingTxIdx].narration,
+          voucherUrl: updatedPayment.voucherUrl || updatedLedger[existingTxIdx].voucherUrl,
+          voucherName: updatedPayment.voucherName || updatedLedger[existingTxIdx].voucherName,
+          voucherType: updatedPayment.voucherType || updatedLedger[existingTxIdx].voucherType,
+          voucherSize: updatedPayment.voucherSize || updatedLedger[existingTxIdx].voucherSize,
+        };
+      }
+
+      return {
+        ...prev,
+        emiHistory: updatedHistory,
+        ledger: updatedLedger,
+      };
+    });
+  };
+
+  // Approve a Draft EMI Payment: updates loan balance, increments paid count, and posts to ledger
+  const handleApproveEmiPayment = (paymentId: string) => {
+    setData((prev) => {
+      const targetPayment = (prev.emiHistory || []).find((p) => p.id === paymentId);
+      if (!targetPayment) return prev;
+
+      const targetLoan = prev.loans.find((l) => l.id === targetPayment.loanId);
+      const emiAmt = Number(targetPayment.amount) || 0;
+      const currentPaid = targetLoan?.paidEmisCount || targetLoan?.totalPaidEmis || 0;
+      const updatedPaidCount = currentPaid + 1;
+      const currentBal = targetLoan?.remainingBalance ?? (targetLoan?.principalAmount || 0);
+      const updatedBalance = Math.max(0, currentBal - emiAmt);
+
+      const nextDue = new Date(targetLoan?.nextEmiDueDate || '2026-09-05');
       nextDue.setMonth(nextDue.getMonth() + 1);
 
+      const approvedPayment: EmiPaymentRecord = {
+        ...targetPayment,
+        status: 'APPROVED',
+        installmentNo: updatedPaidCount,
+        remainingLoanBalance: updatedBalance,
+      };
+
       const updatedLoans = prev.loans.map((l) =>
-        l.id === loanId
+        l.id === targetPayment.loanId
           ? {
               ...l,
               paidEmisCount: updatedPaidCount,
@@ -809,23 +1219,86 @@ export const App: React.FC = () => {
           : l
       );
 
+      const updatedHistory = (prev.emiHistory || []).map((p) =>
+        p.id === paymentId ? approvedPayment : p
+      );
+
       const emiTx: LedgerTransaction = {
-        id: `tx-emi-${Date.now()}`,
-        serialRef: `EMI-${Date.now().toString().slice(-4)}`,
-        date: new Date().toISOString().split('T')[0],
+        id: `tx-emi-${approvedPayment.id}`,
+        serialRef: approvedPayment.voucherNo || approvedPayment.voucherNumber || `EMI-${Date.now().toString().slice(-4)}`,
+        date: approvedPayment.date || approvedPayment.paymentDate || new Date().toISOString().split('T')[0],
         type: 'EXPENSE',
-        category: 'Machinery Loan EMI',
-        partyName: `${targetLoan.financerName || 'Financier'} (Loan A/c ${targetLoan.loanAccountNo})`,
+        category: 'Asset Loan EMI',
+        partyName: `${targetLoan?.financerName || 'Financier'} (Loan A/c ${targetLoan?.loanAccountNo})`,
+        machineId: targetLoan?.machineId,
         amount: emiAmt,
-        paymentMode: 'Bank Transfer (NEFT/RTGS)',
-        narration: `Monthly EMI installment (#${updatedPaidCount}) for ${targetLoan.machineCode || 'Asset'}.`,
+        paymentMode: (approvedPayment.paymentMode as any) || 'Bank Transfer (NEFT/RTGS)',
+        referenceNo: approvedPayment.bankRef || approvedPayment.referenceNo,
+        narration: `Asset EMI installment (#${updatedPaidCount}) approved for ${targetLoan?.machineCode || 'Asset'}. Principal: ₹${(approvedPayment.principalComponent || approvedPayment.principalPortion || 0).toLocaleString()}, Interest: ₹${(approvedPayment.interestComponent || approvedPayment.interestPortion || 0).toLocaleString()}.${approvedPayment.remarks ? ' ' + approvedPayment.remarks : ''}`,
         isVerified: true,
+        voucherUrl: approvedPayment.voucherUrl,
+        voucherName: approvedPayment.voucherName,
+        voucherType: approvedPayment.voucherType,
+        voucherSize: approvedPayment.voucherSize,
       };
 
       return {
         ...prev,
         loans: updatedLoans,
+        emiHistory: updatedHistory,
         ledger: [emiTx, ...prev.ledger],
+      };
+    });
+  };
+
+  // Delete an EMI entry: AUTOMATICALLY reverts outstanding balance to previous status and updates ledger
+  const handleDeleteEmiPayment = (paymentId: string) => {
+    setData((prev) => {
+      const targetPayment = (prev.emiHistory || []).find((p) => p.id === paymentId);
+      if (!targetPayment) return prev;
+
+      let updatedLoans = prev.loans;
+      let updatedLedger = prev.ledger;
+
+      // If the payment was approved, it had reduced the loan balance and posted to ledger. Revert both!
+      if (targetPayment.status !== 'DRAFT') {
+        const emiAmt = Number(targetPayment.amount) || 0;
+
+        updatedLoans = prev.loans.map((l) => {
+          if (l.id === targetPayment.loanId) {
+            const currentBal = l.remainingBalance ?? 0;
+            const revertedBalance = currentBal + emiAmt;
+            const currentPaid = l.paidEmisCount || l.totalPaidEmis || 0;
+            const revertedPaid = Math.max(0, currentPaid - 1);
+
+            return {
+              ...l,
+              paidEmisCount: revertedPaid,
+              remainingBalance: revertedBalance,
+              status: 'active' as const, // Revert status back to active
+            };
+          }
+          return l;
+        });
+
+        // Revert ledger: remove the corresponding transaction
+        const txId = `tx-emi-${targetPayment.id}`;
+        const voucherNum = targetPayment.voucherNumber || targetPayment.voucherNo;
+
+        updatedLedger = prev.ledger.filter((tx) => {
+          if (tx.id === txId) return false;
+          if (voucherNum && tx.serialRef === voucherNum) return false;
+          return true;
+        });
+      }
+
+      const updatedHistory = (prev.emiHistory || []).filter((p) => p.id !== paymentId);
+
+      return {
+        ...prev,
+        loans: updatedLoans,
+        emiHistory: updatedHistory,
+        ledger: updatedLedger,
       };
     });
   };
@@ -865,11 +1338,198 @@ export const App: React.FC = () => {
     });
   };
 
+  // Handlers for Partner Maintenance & Itemized Split-Payment Settlements
+  const handleAddPartnerMaintenanceExpense = (expense: PartnerMaintenanceExpense) => {
+    setData((prev) => {
+      const updatedExpenses = [expense, ...(prev.partnerMaintenanceExpenses || [])];
+
+      const maintenanceTx: LedgerTransaction = {
+        id: `tx-pmx-${expense.id}`,
+        serialRef: expense.voucherNumber,
+        date: expense.date,
+        type: 'EXPENSE',
+        category: 'Machinery Maintenance & Spares',
+        partyName: `${expense.vendorName || 'Central Workshop'} (${expense.machineCode})`,
+        machineId: expense.machineId,
+        amount: expense.grandTotal,
+        paymentMode: (expense.vendorPaymentMethod as any) || 'Bank Transfer (NEFT/RTGS)',
+        referenceNo: expense.vendorPaymentRef,
+        narration: `Partner Shared Maintenance (${expense.category}): ${expense.description}. Total Parts: ₹${expense.totalPartsCost.toLocaleString()}, Labor: ₹${expense.totalLaborCost.toLocaleString()}. Partner splits: ${expense.splits.map((s) => `${s.partnerName}: ₹${s.allocatedAmount.toLocaleString()}`).join(', ')}`,
+        isVerified: true,
+        voucherUrl: expense.voucherUrl,
+        voucherName: expense.voucherName,
+        voucherType: expense.voucherType,
+        voucherSize: expense.voucherSize,
+      };
+
+      return {
+        ...prev,
+        partnerMaintenanceExpenses: updatedExpenses,
+        ledger: [maintenanceTx, ...prev.ledger],
+      };
+    });
+  };
+
+  const handleUpdatePartnerMaintenanceExpense = (updatedExpense: PartnerMaintenanceExpense) => {
+    setData((prev) => {
+      const updatedExpenses = (prev.partnerMaintenanceExpenses || []).map((exp) =>
+        exp.id === updatedExpense.id ? updatedExpense : exp
+      );
+
+      const txId = `tx-pmx-${updatedExpense.id}`;
+      let updatedLedger = prev.ledger;
+      const txIdx = updatedLedger.findIndex(
+        (t) => t.id === txId || t.serialRef === updatedExpense.voucherNumber
+      );
+      if (txIdx >= 0) {
+        updatedLedger = [...prev.ledger];
+        updatedLedger[txIdx] = {
+          ...updatedLedger[txIdx],
+          date: updatedExpense.date,
+          amount: updatedExpense.grandTotal,
+          partyName: `${updatedExpense.vendorName || 'Central Workshop'} (${updatedExpense.machineCode})`,
+          machineId: updatedExpense.machineId,
+          paymentMode: (updatedExpense.vendorPaymentMethod as any) || updatedLedger[txIdx].paymentMode,
+          referenceNo: updatedExpense.vendorPaymentRef || updatedLedger[txIdx].referenceNo,
+          narration: `Partner Shared Maintenance (${updatedExpense.category}): ${updatedExpense.description}. Total Parts: ₹${updatedExpense.totalPartsCost.toLocaleString()}, Labor: ₹${updatedExpense.totalLaborCost.toLocaleString()}. Partner splits: ${updatedExpense.splits.map((s) => `${s.partnerName}: ₹${s.allocatedAmount.toLocaleString()}`).join(', ')}`,
+          voucherUrl: updatedExpense.voucherUrl || updatedLedger[txIdx].voucherUrl,
+          voucherName: updatedExpense.voucherName || updatedLedger[txIdx].voucherName,
+          voucherType: updatedExpense.voucherType || updatedLedger[txIdx].voucherType,
+          voucherSize: updatedExpense.voucherSize || updatedLedger[txIdx].voucherSize,
+        };
+      }
+
+      return {
+        ...prev,
+        partnerMaintenanceExpenses: updatedExpenses,
+        ledger: updatedLedger,
+      };
+    });
+  };
+
+  const handleDeletePartnerMaintenanceExpense = (id: string) => {
+    setData((prev) => {
+      const target = (prev.partnerMaintenanceExpenses || []).find((e) => e.id === id);
+      const updatedExpenses = (prev.partnerMaintenanceExpenses || []).filter((e) => e.id !== id);
+      const txId = `tx-pmx-${id}`;
+      const voucherNum = target?.voucherNumber;
+
+      const updatedLedger = prev.ledger.filter((t) => {
+        if (t.id === txId) return false;
+        if (voucherNum && t.serialRef === voucherNum) return false;
+        return true;
+      });
+
+      return {
+        ...prev,
+        partnerMaintenanceExpenses: updatedExpenses,
+        ledger: updatedLedger,
+      };
+    });
+  };
+
+  const handleSettlePartnerSplit = (
+    expenseId: string,
+    splitId: string,
+    settlementData: {
+      settledAmount: number;
+      settlementDate: string;
+      paymentMethod: string;
+      referenceNo?: string;
+      receiptUrl?: string;
+      receiptName?: string;
+      receiptType?: string;
+      receiptSize?: number;
+      notes?: string;
+    }
+  ) => {
+    setData((prev) => {
+      const targetExp = (prev.partnerMaintenanceExpenses || []).find(e => e.id === expenseId);
+      const targetSplit = (targetExp?.splits || []).find(s => s.id === splitId);
+
+      const updatedExpenses = (prev.partnerMaintenanceExpenses || []).map((exp) => {
+        if (exp.id !== expenseId) return exp;
+        const updatedSplits = (exp.splits || []).map((split) => {
+          if (split.id !== splitId) return split;
+          const newSettled = settlementData.settledAmount;
+          let newStatus: 'PENDING' | 'PARTIAL' | 'SETTLED' = 'PENDING';
+          if (newSettled >= (split.allocatedAmount || 0)) newStatus = 'SETTLED';
+          else if (newSettled > 0) newStatus = 'PARTIAL';
+
+          return {
+            ...split,
+            settledAmount: newSettled,
+            settlementDate: settlementData.settlementDate,
+            paymentMethod: settlementData.paymentMethod as any,
+            referenceNo: settlementData.referenceNo,
+            receiptUrl: settlementData.receiptUrl,
+            receiptName: settlementData.receiptName,
+            receiptType: settlementData.receiptType,
+            receiptSize: settlementData.receiptSize,
+            notes: settlementData.notes,
+            settlementStatus: newStatus,
+          };
+        });
+
+        const totalSettled = updatedSplits.reduce((sum, s) => sum + (s.settledAmount || 0), 0);
+        const remaining = Math.max(0, exp.grandTotal - totalSettled);
+        let overallStatus: 'PENDING' | 'PARTIAL' | 'SETTLED' = 'PENDING';
+        if (totalSettled >= exp.grandTotal && exp.grandTotal > 0) overallStatus = 'SETTLED';
+        else if (totalSettled > 0) overallStatus = 'PARTIAL';
+
+        return {
+          ...exp,
+          splits: updatedSplits,
+          totalSettledAmount: totalSettled,
+          remainingPendingAmount: remaining,
+          overallSettlementStatus: overallStatus,
+        };
+      });
+
+      // Record a Ledger Transaction for the settlement (Inflow/Contribution)
+      const settlementTx: LedgerTransaction = {
+        id: `tx-psettle-${splitId}-${Date.now()}`,
+        serialRef: `SETTLE-${targetExp?.voucherNumber || '00'}`,
+        date: settlementData.settlementDate,
+        type: 'INCOME',
+        category: 'Partner Dividend', // Reusing partner category
+        partyName: targetSplit?.partnerName || 'Partner',
+        partyType: 'partner',
+        partyId: targetSplit?.partnerId,
+        amount: settlementData.settledAmount,
+        paymentMode: (settlementData.paymentMethod as any) || 'UPI',
+        referenceNo: settlementData.referenceNo,
+        narration: `Partner Split Settlement for Maintenance ${targetExp?.voucherNumber}: ${targetExp?.description}. Payment Ref: ${settlementData.referenceNo}`,
+        isVerified: true,
+        voucherUrl: settlementData.receiptUrl,
+        voucherName: settlementData.receiptName,
+        voucherType: settlementData.receiptType,
+        voucherSize: settlementData.receiptSize,
+      };
+
+      return {
+        ...prev,
+        partnerMaintenanceExpenses: updatedExpenses,
+        ledger: [settlementTx, ...prev.ledger],
+      };
+    });
+  };
+
   // Company Settings & Security Update
   const handleUpdateSettings = (newSettings: CompanySettings) => {
+    if (!newSettings.syncThemeToCloud) {
+      localStorage.setItem('argo_local_theme', newSettings.theme || 'light');
+    }
     setData((prev) => ({
       ...prev,
       settings: newSettings,
+    }));
+  };
+
+  const handleUpdateBudgets = (newBudgets: AssetCategoryBudget[]) => {
+    setData((prev) => ({
+      ...prev,
+      budgets: newBudgets,
     }));
   };
 
@@ -890,9 +1550,28 @@ export const App: React.FC = () => {
   };
 
   const handleImportJSON = (importedState: ERPState) => {
-    if (confirm('Replace current ERP database with this backup file?')) {
-      setData(importedState);
-      alert('ERP database successfully restored from backup.');
+    setData(importedState);
+  };
+
+  const handleFactoryReset = () => {
+    if (window.confirm(lang === 'gu' ? 'શું તમે ખરેખર બધો ડેટા ડિલીટ કરવા માંગો છો?' : 'Are you sure you want to clear all data? This cannot be undone.')) {
+      setData(prev => ({
+        settings: prev.settings,
+        machines: [],
+        hmrLogs: [],
+        spareParts: [],
+        maintenanceJobs: [],
+        jobCards: [],
+        staff: [],
+        payroll: [],
+        advances: [],
+        contracts: [],
+        invoices: [],
+        loans: [],
+        partners: [],
+        ledger: [],
+        budgets: []
+      }));
     }
   };
 
@@ -905,7 +1584,7 @@ export const App: React.FC = () => {
   // Navigation Items
   const navSections = [
     {
-      category: customOps,
+      category: t(lang, customOps),
       items: [
         {
           id: 'overview',
@@ -927,10 +1606,15 @@ export const App: React.FC = () => {
           label: getTranslation(lang, 'contracts'),
           icon: Building,
         },
+        {
+          id: 'vault',
+          label: getTranslation(lang, 'vault'),
+          icon: FolderOpen,
+        },
       ],
     },
     {
-      category: customMaint,
+      category: t(lang, customMaint),
       items: [
         {
           id: 'maintenance',
@@ -945,11 +1629,16 @@ export const App: React.FC = () => {
       ],
     },
     {
-      category: customFin,
+      category: t(lang, customFin),
       items: [
         {
+          id: 'budgeting',
+          label: getTranslation(lang, 'budgeting'),
+          icon: Target,
+        },
+        {
           id: 'emi_ledger',
-          label: 'EMI Ledger',
+          label: getTranslation(lang, 'emiLedger'),
           icon: CreditCard,
         },
         {
@@ -961,113 +1650,81 @@ export const App: React.FC = () => {
     },
   ];
 
+  const currentTheme = data.settings.syncThemeToCloud 
+    ? (data.settings.theme || 'light') 
+    : (localStorage.getItem('argo_local_theme') || data.settings.theme || 'light');
+  const isDark = currentTheme === 'dark';
+
+  const handleToggleTheme = () => {
+    const nextTheme = isDark ? 'light' : 'dark';
+    handleUpdateSettings({
+      ...data.settings,
+      theme: nextTheme,
+    });
+  };
+
+  if (!isAuthenticated && !showSplash) {
+    return <LoginPage onLogin={() => setIsAuthenticated(true)} />;
+  }
+
+  const handleNavigateTab = (tab: string) => {
+    if (tab === 'settings') {
+      setIsBrandingModalOpen(true);
+      return;
+    }
+    setActiveTab(tab);
+  };
+
   return (
-    <div className="flex flex-col min-h-screen bg-slate-100 font-sans text-slate-800">
-      {/* Top Header Navbar */}
-      <Navbar
-        settings={data.settings}
-        lang={lang}
-        onLanguageChange={setLang}
-        onOpenBranding={() => setIsBrandingModalOpen(true)}
-        onExportJSON={handleExportJSON}
-        onImportJSON={handleImportJSON}
-        searchQuery={globalSearch}
-        onSearchChange={setGlobalSearch}
-        onOpenAdvisor={() => setIsAdvisorModalOpen(true)}
-      />
+    <>
+      {showSplash && <SplashAnimation onComplete={() => setShowSplash(false)} />}
+      <div className="flex h-[100dvh] w-full bg-slate-900/95 dark:bg-black font-sans text-slate-800 dark:text-slate-200 overflow-hidden selection:bg-orange-500 selection:text-white transition-colors justify-center">
+        {/* Mobile-Native Application Shell Frame */}
+        <div className="flex flex-col w-full max-w-xl h-full bg-slate-50 dark:bg-slate-950 overflow-hidden relative shadow-2xl border-x border-slate-200/80 dark:border-slate-800/80">
+          <OfflineIndicator lang={lang} />
+          {/* Top Header Mobile App Bar */}
+          <Navbar
+            settings={data.settings}
+            lang={lang}
+            onLanguageChange={setLang}
+            onOpenBranding={() => setIsBrandingModalOpen(true)}
+            onExportJSON={handleExportJSON}
+            onImportJSON={handleImportJSON}
+            searchQuery={globalSearch}
+            onSearchChange={setGlobalSearch}
+            onOpenDrawer={() => setIsMobileDrawerOpen(true)}
+            isSyncing={isSyncing}
+            data={data}
+            onNavigateTab={handleNavigateTab}
+            activeTab={activeTab}
+          />
 
-      {/* Mobile Horizontal Navigation Tab Strip */}
-      <div className="md:hidden bg-slate-900 border-b border-slate-800 w-full overflow-x-auto py-2.5 px-3 flex items-center gap-2 shrink-0 no-scrollbar z-30 shadow-xs">
-        {navSections
-          .flatMap((s) => s.items)
-          .map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition shrink-0 active:scale-95 ${
-                  isActive
-                    ? 'bg-blue-600 text-white shadow-sm ring-1 ring-blue-400/40'
-                    : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700 hover:text-white border border-slate-700/60'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-      </div>
-
-      {/* Main App Layout: Sidebar + Canvas */}
-      <div className="flex flex-1 overflow-hidden min-h-0 min-w-0 relative">
-        {/* Left Professional Dark Sidebar (Desktop) */}
-        <aside className="w-60 bg-slate-900 border-r border-slate-700/90 hidden md:flex flex-col shrink-0 text-slate-300">
-          <nav className="flex-1 py-4 px-2 space-y-4 overflow-y-auto">
-            {navSections.map((section, idx) => (
-              <div key={idx}>
-                <div className="px-3 mb-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-                  {section.category}
-                </div>
-                <div className="space-y-0.5">
-                  {section.items.map((tab) => {
-                    const Icon = tab.icon;
-                    const isActive = activeTab === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        onClick={() => setActiveTab(tab.id)}
-                        className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-semibold transition-colors text-left ${
-                          isActive
-                            ? 'bg-slate-800 text-blue-400 border-l-2 border-blue-500 shadow-inner'
-                            : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
-                        }`}
-                      >
-                        <div
-                          className={`w-5 h-5 rounded flex items-center justify-center ${
-                            isActive
-                              ? 'bg-blue-500/20 text-blue-400'
-                              : 'bg-slate-800 text-slate-400'
-                          }`}
-                        >
-                          <Icon className="w-3.5 h-3.5" />
-                        </div>
-                        <span className="truncate">{tab.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </nav>
-
-          {/* Real-time Stream Widget at Sidebar Bottom */}
-          <div className="p-3.5 bg-slate-950/80 border-t border-slate-800">
-            <div className="flex items-center gap-2 mb-1.5">
-              <div className="w-2 h-2 bg-blue-500 rounded-full animate-pulse"></div>
-              <span className="text-[10px] text-slate-300 font-bold uppercase tracking-wider">
-                Real-Time Operations
-              </span>
-            </div>
-            <p className="text-[10px] text-slate-400 leading-relaxed font-mono">
-              Fleet: {data.machines.length} Machines Active<br />
-              Ledger: {data.ledger.length} Vouchers Synchronized
-            </p>
-          </div>
-        </aside>
-
-        {/* Main Content Area */}
-        <main className="flex-1 w-full min-w-0 bg-slate-100 p-3 sm:p-6 lg:p-8 overflow-y-auto space-y-6 text-slate-800">
+          {/* Main Mobile Workspace Scrollable Area */}
+          <main
+            onScroll={handleMainScroll}
+            className="flex-1 w-full max-w-full bg-slate-50 dark:bg-slate-950 overflow-y-auto overflow-x-hidden transition-colors pb-24 pb-safe min-w-0"
+          >
+            <div className="w-full mx-auto p-3.5 sm:p-4 text-slate-800 dark:text-slate-200 min-w-0">
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={activeTab}
+                  initial={{ opacity: 0, x: 15 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: -15 }}
+                  transition={{ duration: 0.2, ease: "easeOut" }}
+                  className="w-full space-y-4"
+                >
           {activeTab === 'overview' && (
             <DashboardOverview
               data={data}
               lang={lang}
               onNavigateTab={setActiveTab}
-              onOpenAdvisor={() => setIsAdvisorModalOpen(true)}
-              onNewLedgerEntry={() => setActiveTab('ledger')}
-              onNewHmrLog={() => setActiveTab('fleet')}
-              onNewInvoice={() => setActiveTab('contracts')}
+              onNewLedgerEntry={() => handleUniversalAction('new_voucher')}
+              onNewHmrLog={() => handleUniversalAction('new_hmr')}
+              onNewInvoice={() => handleUniversalAction('new_invoice')}
+              onOpenUniversalAction={() => setIsQuickActionSheetOpen(true)}
+              onSelectAction={handleUniversalAction}
+              onOpenMachineQr={(mach) => setSelectedMachineForQr(mach)}
             />
           )}
 
@@ -1089,7 +1746,9 @@ export const App: React.FC = () => {
               onUpdateTransaction={handleUpdateTransaction}
               onDeleteTransaction={handleDeleteTransaction}
               onToggleVerify={handleToggleVerifyTransaction}
+              onViewReceipt={(tx) => setSelectedVoucherForReceipt(tx)}
               globalSearch={globalSearch}
+              pendingAction={pendingAction}
             />
           )}
 
@@ -1108,6 +1767,21 @@ export const App: React.FC = () => {
               onDeleteHmrLog={handleDeleteHmrLog}
               onOpenQrModal={(mach) => setSelectedMachineForQr(mach)}
               globalSearch={globalSearch}
+              pendingAction={pendingAction}
+            />
+          )}
+
+          {activeTab === 'vault' && (
+            <DocumentVault
+              ledger={data.ledger}
+              settings={data.settings}
+              lang={lang}
+              onUpdateTransaction={(updated) => {
+                setData((prev) => ({
+                  ...prev,
+                  ledger: prev.ledger.map((l) => (l.id === updated.id ? updated : l)),
+                }));
+              }}
             />
           )}
 
@@ -1117,11 +1791,13 @@ export const App: React.FC = () => {
               spareParts={data.spareParts}
               machines={data.machines}
               lang={lang}
+              settings={data.settings}
               onAddJobCard={handleAddJobCard}
               onDeleteJobCard={handleDeleteJobCard}
               onAddSparePart={handleAddSparePart}
               onDeleteSparePart={handleDeleteSparePart}
               onUpdateSpareStock={handleUpdateSpareStock}
+              pendingAction={pendingAction}
             />
           )}
 
@@ -1142,7 +1818,10 @@ export const App: React.FC = () => {
                 setSelectedInvoiceForPrint(inv);
                 setIsInvoicePrintOpen(true);
               }}
+              onViewReceipt={(tx) => setSelectedVoucherForReceipt(tx)}
+              onAddTransaction={handleAddTransaction}
               globalSearch={globalSearch}
+              pendingAction={pendingAction}
             />
           )}
 
@@ -1163,7 +1842,19 @@ export const App: React.FC = () => {
               onSavePayrollRecord={handleSavePayrollRecord}
               onBatchGeneratePayroll={handleBatchGeneratePayroll}
               onTogglePayrollStatus={handleTogglePayrollStatus}
+              onTogglePayrollApproval={handleTogglePayrollApproval}
               onDeletePayrollRecord={handleDeletePayrollRecord}
+              pendingAction={pendingAction}
+            />
+          )}
+
+          {activeTab === 'budgeting' && (
+            <ProjectBudgeting
+              ledger={data.ledger}
+              budgets={data.budgets || []}
+              settings={data.settings}
+              lang={lang}
+              onUpdateBudgets={handleUpdateBudgets}
             />
           )}
 
@@ -1175,53 +1866,12 @@ export const App: React.FC = () => {
               settings={data.settings}
               lang={lang}
               onAddLoan={handleAddLoan}
-              onUpdateLoan={(updated) => {
-                setData((prev) => ({
-                  ...prev,
-                  loans: prev.loans.map((l) => (l.id === updated.id ? updated : l)),
-                }));
-              }}
+              onUpdateLoan={handleUpdateLoan}
               onDeleteLoan={handleDeleteLoan}
-              onRecordEmiPayment={(payment, loanId) => {
-                const targetLoan = data.loans.find((l) => l.id === loanId);
-                const updatedBalance = Math.max(0, (targetLoan?.remainingBalance || targetLoan?.principalAmount || 0) - payment.amount);
-                const updatedPaidCount = (targetLoan?.paidEmisCount || 0) + 1;
-
-                const emiTx: LedgerTransaction = {
-                  id: `tx-emi-${Date.now()}`,
-                  serialRef: payment.voucherNo || payment.voucherNumber || `EMI-${Date.now().toString().slice(-4)}`,
-                  date: payment.date || payment.paymentDate || new Date().toISOString().split('T')[0],
-                  type: 'EXPENSE',
-                  category: 'Asset Loan EMI',
-                  partyName: `${targetLoan?.financerName || 'Financier'} (Loan A/c ${targetLoan?.loanAccountNo})`,
-                  machineId: targetLoan?.machineId,
-                  amount: payment.amount,
-                  paymentMode: payment.paymentMode || 'Bank Transfer (NEFT/RTGS)',
-                  referenceNo: payment.bankRef || payment.referenceNo,
-                  narration: `Asset EMI installment paid for ${targetLoan?.machineCode || 'Asset'}. Principal: ₹${(payment.principalComponent || payment.principalPortion || 0).toLocaleString()}, Interest: ₹${(payment.interestComponent || payment.interestPortion || 0).toLocaleString()}.`,
-                  isVerified: true,
-                };
-
-                setData((prev) => {
-                  const updatedLoans = prev.loans.map((l) =>
-                    l.id === loanId
-                      ? {
-                          ...l,
-                          paidEmisCount: updatedPaidCount,
-                          remainingBalance: updatedBalance,
-                          status: updatedBalance <= 0 ? ('closed' as const) : ('active' as const),
-                        }
-                      : l
-                  );
-
-                  return {
-                    ...prev,
-                    loans: updatedLoans,
-                    emiHistory: [payment, ...(prev.emiHistory || [])],
-                    ledger: [emiTx, ...prev.ledger],
-                  };
-                });
-              }}
+              onRecordEmiPayment={handleRecordEmiPayment}
+              onUpdateEmiPayment={handleUpdateEmiPayment}
+              onApproveEmiPayment={handleApproveEmiPayment}
+              onDeleteEmiPayment={handleDeleteEmiPayment}
               onViewReceipt={(tx) => setSelectedVoucherForReceipt(tx)}
             />
           )}
@@ -1234,33 +1884,71 @@ export const App: React.FC = () => {
               netProfit={netProfit}
               lang={lang}
               onAddLoan={handleAddLoan}
+              onUpdateLoan={handleUpdateLoan}
               onDeleteLoan={handleDeleteLoan}
               onAddPartner={handleAddPartner}
               onDeletePartner={handleDeletePartner}
-              onRecordEmiPayment={handleRecordEmiPayment}
+              onRecordEmiPayment={(loanId, payment) => {
+                if (payment) {
+                  handleRecordEmiPayment(payment, loanId);
+                } else {
+                  // Fallback: create draft payment for loan
+                  const target = data.loans.find(l => l.id === loanId);
+                  if (target) {
+                    const fallbackDraft: EmiPaymentRecord = {
+                      id: `emi-draft-${Date.now()}`,
+                      voucherNumber: `EMI-DRAFT-${Date.now().toString().slice(-4)}`,
+                      loanId: target.id,
+                      machineId: target.machineId,
+                      machineCode: target.machineCode,
+                      financerName: target.financerName || target.financierBank,
+                      loanAccountNo: target.loanAccountNo,
+                      paymentDate: new Date().toISOString().split('T')[0],
+                      amount: target.monthlyEmiAmount || 0,
+                      paymentMode: 'Auto-Debit (ECS/NACH)',
+                      status: 'DRAFT',
+                      remarks: `Draft EMI payment for ${target.machineCode}.`,
+                    };
+                    handleRecordEmiPayment(fallbackDraft, loanId);
+                  }
+                }
+              }}
               onRecordPartnerDraw={handleRecordPartnerDraw}
+              partnerMaintenanceExpenses={data.partnerMaintenanceExpenses || []}
+              settings={data.settings}
+              onAddPartnerMaintenanceExpense={handleAddPartnerMaintenanceExpense}
+              onUpdatePartnerMaintenanceExpense={handleUpdatePartnerMaintenanceExpense}
+              onDeletePartnerMaintenanceExpense={handleDeletePartnerMaintenanceExpense}
+              onSettlePartnerSplit={handleSettlePartnerSplit}
             />
           )}
-        </main>
-      </div>
 
-      {/* Professional Slate-900 Status Footer */}
-      <footer className="h-9 bg-slate-900 border-t border-slate-700/90 flex items-center justify-between px-4 sm:px-6 shrink-0 text-[10px] text-slate-400 font-mono print:hidden">
-        <div className="flex items-center gap-3">
-          <span className="text-slate-300 font-bold">BUILD 4.5.0-ENTERPRISE</span>
-          <span className="hidden sm:inline text-slate-500 uppercase tracking-wider">
-            Real-time Telemetry & Multi-Ledger Engine
-          </span>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="text-slate-400 hidden md:inline">
-            Node: India (IST)
-          </span>
-          <span className="text-blue-400 uppercase font-bold tracking-wider">
-            Owner: {data.settings.ownerName || 'Karankumar@2004'}
-          </span>
-        </div>
-      </footer>
+          {activeTab === 'settings' && (
+            <div className="py-12 px-6 text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-xl mx-auto space-y-4 shadow-sm my-6">
+              <div className="w-16 h-16 mx-auto rounded-3xl bg-orange-500/10 flex items-center justify-center text-orange-500 border border-orange-500/20 shadow-inner">
+                <Settings className="w-8 h-8" />
+              </div>
+              <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+                {lang === 'gu' ? 'કંપની સેટિંગ્સ અને નિયંત્રણો' : lang === 'hi' ? 'कंपनी सेटिंग्स व नियंत्रण' : 'Enterprise Settings & Profile'}
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
+                {lang === 'gu' ? 'કંપની લોગો, બેંકિંગ ખાતું, કરવેરા સ્લેબ, થીમ અને ભાષા સેટિંગ્સ બદલવા માટે નીચે ક્લિક કરો.' : 'Configure company branding, digital signatures, bank accounts, tax slabs, and mobile preferences.'}
+              </p>
+              <button
+                type="button"
+                onClick={() => setIsBrandingModalOpen(true)}
+                className="px-6 py-3 bg-orange-500 hover:bg-orange-600 text-white font-bold rounded-xl text-xs sm:text-sm transition shadow-lg shadow-orange-500/20 active:scale-95 inline-flex items-center gap-2"
+              >
+                <Settings className="w-4 h-4" />
+                <span>{lang === 'gu' ? 'સેટિંગ્સ ખોલો' : lang === 'hi' ? 'સેટિંગ્સ ખોલો' : 'Open Full Settings'}</span>
+              </button>
+            </div>
+          )}
+              </motion.div>
+            </AnimatePresence>
+        </div></main>
+
+      </div>
 
       {/* Modals Suite */}
       <SecurityBrandingModal
@@ -1270,6 +1958,10 @@ export const App: React.FC = () => {
         onSave={handleUpdateSettings}
         lang={lang}
         onLanguageChange={(newLang) => setLang(newLang)}
+        onExportJSON={handleExportJSON}
+        onImportJSON={handleImportJSON}
+        onFactoryReset={handleFactoryReset}
+        fullERPState={data}
       />
 
       <MachineQrModal
@@ -1286,6 +1978,8 @@ export const App: React.FC = () => {
         onClose={() => setSelectedVoucherForReceipt(null)}
         settings={data.settings}
         lang={lang}
+        contracts={data.contracts}
+        machines={data.machines}
       />
 
       <InvoicePrintModal
@@ -1296,13 +1990,43 @@ export const App: React.FC = () => {
         lang={lang}
       />
 
-      <FleetAdvisorModal
-        data={data}
-        isOpen={isAdvisorModalOpen}
-        onClose={() => setIsAdvisorModalOpen(false)}
+      {/* Mobile-Native Bottom Navigation Bar */}
+      <MobileBottomNav
+        activeTab={activeTab}
+        onSelectTab={handleNavigateTab}
+        onOpenQuickActions={() => setIsQuickActionSheetOpen(true)}
+        onOpenDrawer={() => setIsMobileDrawerOpen(true)}
+        isVisible={isBottomNavVisible}
+      />
+
+      {/* Mobile Quick Action Hub Floating Sheet */}
+      <MobileQuickActionSheet
+        isOpen={isQuickActionSheetOpen}
+        onClose={() => setIsQuickActionSheetOpen(false)}
+        onSelectAction={handleUniversalAction}
         lang={lang}
       />
+
+      {/* Mobile Comprehensive Side Navigation Drawer */}
+      <MobileNavDrawer
+        isOpen={isMobileDrawerOpen}
+        onClose={() => setIsMobileDrawerOpen(false)}
+        activeTab={activeTab}
+        onSelectTab={handleNavigateTab}
+        onOpenBranding={() => setIsBrandingModalOpen(true)}
+        onOpenSettings={() => setIsBrandingModalOpen(true)}
+        onExportJSON={handleExportJSON}
+        onImportJSON={handleImportJSON}
+        machinesCount={data.machines.length}
+        ledgerCount={data.ledger.length}
+        contractsCount={data.contracts.length}
+        staffCount={data.staff.length}
+        settings={data.settings}
+        lang={lang}
+        onLanguageChange={setLang}
+      />
     </div>
+    </>
   );
 };
 

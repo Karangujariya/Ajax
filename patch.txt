@@ -1,0 +1,16 @@
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between px-3 sm:px-6 py-2.5 sm:py-3 bg-slate-900 border-b border-slate-800 print:hidden text-white gap-3 shrink-0">
+            <div className="flex items-center justify-between w-full sm:w-auto min-w-0">
+              <div className="flex items-center gap-2">
+                <Wrench className="w-5 h-5 text-blue-400" />
+                <h2 className="text-white font-bold text-sm sm:text-base">Repair & Maintenance Receipt</h2>
+              </div>
+              <button
+                onClick={onClose}
+                className="sm:hidden p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition ml-2 shrink-0"
+                title="Close"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+                
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 w-full sm:w-auto overflow-x-auto pb-1 sm:pb-0">

@@ -1,0 +1,31 @@
+        {/* Header Bar (Screen Only) */}
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between px-4 sm:px-6 py-3 bg-slate-900 text-white border-b border-slate-800 print:hidden shrink-0 gap-3">
+          <div className="flex items-center justify-between w-full sm:w-auto min-w-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-orange-500/20 border border-orange-500/30 flex items-center justify-center text-orange-400 shrink-0">
+                <Paperclip className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-xs sm:text-sm font-bold text-white tracking-tight truncate">
+                    Transaction Proof
+                  </h2>
+                  <span className="text-[10px] bg-orange-500/20 text-orange-400 font-mono font-bold px-2 py-0.5 rounded border border-orange-500/30 truncate">
+                    {transaction.serialRef}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400 truncate">
+                  {transaction.partyName || 'Cash Account'}
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={onClose}
+              className="sm:hidden p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition ml-2 shrink-0"
+              title="Close"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 w-full sm:w-auto overflow-x-auto pb-1 sm:pb-0">

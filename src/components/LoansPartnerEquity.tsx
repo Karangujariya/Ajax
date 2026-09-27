@@ -1,13 +1,39 @@
-import React, { useState } from 'react';
-import { AssetLoan, PartnerEquity, Language, MachineAsset } from '../types/erp';
+import React, { useState, useMemo } from 'react';
+import {
+  AssetLoan,
+  PartnerEquity,
+  Language,
+  MachineAsset,
+  EmiPaymentRecord,
+  PartnerMaintenanceExpense,
+  CompanySettings,
+} from '../types/erp';
 import { formatCurrency, formatDate } from '../utils/formatters';
+import {
+  calculateMonthlyEmi,
+  calculateMonthlyInterest,
+  calculateEmiPortions,
+  getLoanCalculationSummary
+} from '../utils/loanCalculations';
 import {
   Landmark,
   PieChart,
   PlusCircle,
   X,
-  Trash2
+  Trash2,
+  Edit2,
+  Calculator,
+  Calendar,
+  CreditCard,
+  CheckCircle2,
+  Sparkles,
+  Paperclip,
+  Percent,
+  Wrench,
 } from 'lucide-react';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
+import { VoucherUploadZone } from './VoucherUploadZone';
+import { PartnerMaintenanceSplitManager } from './PartnerMaintenanceSplitManager';
 
 interface Props {
   loans: AssetLoan[];
@@ -16,11 +42,34 @@ interface Props {
   netProfit: number;
   lang: Language;
   onAddLoan: (loan: AssetLoan) => void;
+  onUpdateLoan?: (loan: AssetLoan) => void;
   onDeleteLoan?: (loanId: string) => void;
   onAddPartner: (partner: PartnerEquity) => void;
   onDeletePartner?: (partnerId: string) => void;
-  onRecordEmiPayment: (loanId: string) => void;
+  onRecordEmiPayment: (loanId: string, payment?: EmiPaymentRecord) => void;
   onRecordPartnerDraw: (partnerId: string, amount: number) => void;
+
+  // Partner Maintenance & Split-Payment Tracking
+  partnerMaintenanceExpenses?: PartnerMaintenanceExpense[];
+  settings?: CompanySettings;
+  onAddPartnerMaintenanceExpense?: (expense: PartnerMaintenanceExpense) => void;
+  onUpdatePartnerMaintenanceExpense?: (expense: PartnerMaintenanceExpense) => void;
+  onDeletePartnerMaintenanceExpense?: (id: string) => void;
+  onSettlePartnerSplit?: (
+    expenseId: string,
+    splitId: string,
+    settlementData: {
+      settledAmount: number;
+      settlementDate: string;
+      paymentMethod: string;
+      referenceNo?: string;
+      receiptUrl?: string;
+      receiptName?: string;
+      receiptType?: string;
+      receiptSize?: number;
+      notes?: string;
+    }
+  ) => void;
 }
 
 export const LoansPartnerEquity: React.FC<Props> = ({
@@ -30,18 +79,50 @@ export const LoansPartnerEquity: React.FC<Props> = ({
   netProfit = 0,
   lang,
   onAddLoan,
+  onUpdateLoan,
   onDeleteLoan,
   onAddPartner,
   onDeletePartner,
   onRecordEmiPayment,
   onRecordPartnerDraw,
+  partnerMaintenanceExpenses = [],
+  settings,
+  onAddPartnerMaintenanceExpense,
+  onUpdatePartnerMaintenanceExpense,
+  onDeletePartnerMaintenanceExpense,
+  onSettlePartnerSplit,
 }) => {
-  const [activeTab, setActiveTab] = useState<'loans' | 'equity'>('loans');
+  const [activeTab, setActiveTab] = useState<'loans' | 'equity' | 'maintenance_splits'>('loans');
   const [isLoanModalOpen, setIsLoanModalOpen] = useState(false);
+  const [editingLoan, setEditingLoan] = useState<AssetLoan | null>(null);
   const [isPartnerModalOpen, setIsPartnerModalOpen] = useState(false);
   const [isDrawModalOpen, setIsDrawModalOpen] = useState(false);
   const [selectedPartnerForDraw, setSelectedPartnerForDraw] = useState<PartnerEquity | null>(null);
   const [drawAmount, setDrawAmount] = useState<number>(50000);
+  const [deleteLoanTarget, setDeleteLoanTarget] = useState<AssetLoan | null>(null);
+  const [deletePartnerTarget, setDeletePartnerTarget] = useState<PartnerEquity | null>(null);
+
+  // EMI Repayment Modal state (Draft support & receipt attachment)
+  const [repayLoanTarget, setRepayLoanTarget] = useState<AssetLoan | null>(null);
+  const [repayForm, setRepayForm] = useState<{
+    date: string;
+    amount: number;
+    paymentMode: 'Bank Transfer (NEFT/RTGS)' | 'Auto-Debit (ECS/NACH)' | 'Cheque' | 'UPI';
+    referenceNo: string;
+    remarks: string;
+    saveAsDraft: boolean;
+    voucherUrl?: string;
+    voucherName?: string;
+    voucherType?: string;
+    voucherSize?: number;
+  }>({
+    date: new Date().toISOString().split('T')[0],
+    amount: 0,
+    paymentMode: 'Auto-Debit (ECS/NACH)',
+    referenceNo: '',
+    remarks: '',
+    saveAsDraft: true,
+  });
 
   // Loan form
   const [loanForm, setLoanForm] = useState<Partial<AssetLoan>>({
@@ -67,6 +148,27 @@ export const LoansPartnerEquity: React.FC<Props> = ({
     totalDrawsTaken: 0,
   });
 
+  // Partner Maintenance Expense contribution summary per partner
+  const partnerMaintenanceSummary = useMemo(() => {
+    const map: Record<string, { totalAllocated: number; totalSettled: number; pending: number }> = {};
+    partners.forEach((p) => {
+      map[p.id] = { totalAllocated: 0, totalSettled: 0, pending: 0 };
+    });
+    (partnerMaintenanceExpenses || []).forEach((exp) => {
+      (exp.splits || []).forEach((sp) => {
+        if (!map[sp.partnerId]) {
+          map[sp.partnerId] = { totalAllocated: 0, totalSettled: 0, pending: 0 };
+        }
+        const alloc = sp.allocatedAmount || 0;
+        const settled = sp.settledAmount || 0;
+        map[sp.partnerId].totalAllocated += alloc;
+        map[sp.partnerId].totalSettled += settled;
+        map[sp.partnerId].pending += Math.max(0, alloc - settled);
+      });
+    });
+    return map;
+  }, [partners, partnerMaintenanceExpenses]);
+
   const totalMonthlyEmi = loans
     .filter((l) => l.status === 'active')
     .reduce((sum, l) => sum + (l.monthlyEmiAmount || 0), 0);
@@ -81,6 +183,54 @@ export const LoansPartnerEquity: React.FC<Props> = ({
     0
   );
 
+  // Automated interest calculation helper
+  const handleAutoCalculateInterest = () => {
+    const principal = Number(loanForm.principalAmount) || 0;
+    const rate = Number(loanForm.interestRatePercent) || 8.5;
+    const tenure = Number(loanForm.tenureMonths) || 48;
+    const emi = calculateMonthlyEmi(principal, rate, tenure, 'reducing');
+    setLoanForm((prev) => ({
+      ...prev,
+      monthlyEmiAmount: emi,
+    }));
+  };
+
+  const handleOpenAddLoan = () => {
+    setEditingLoan(null);
+    setLoanForm({
+      machineName: machines[0]?.name || 'Ajax Fiori ARGO 4000 Concrete Mixer',
+      machineCode: machines[0]?.code || 'ARGO-4001',
+      financerName: 'HDFC Bank Commercial Vehicle Finance',
+      loanAccountNo: `LA-${Date.now().toString().slice(-6)}`,
+      principalAmount: 2600000,
+      interestRatePercent: 8.5,
+      tenureMonths: 48,
+      monthlyEmiAmount: 64200,
+      paidEmisCount: 0,
+      nextEmiDueDate: '2026-09-05',
+      status: 'active',
+    });
+    setIsLoanModalOpen(true);
+  };
+
+  const handleEditLoan = (loan: AssetLoan) => {
+    setEditingLoan(loan);
+    setLoanForm({
+      machineName: loan.machineName,
+      machineCode: loan.machineCode,
+      financerName: loan.financerName || loan.financierBank,
+      loanAccountNo: loan.loanAccountNo,
+      principalAmount: loan.principalAmount ?? loan.totalPrincipal ?? 0,
+      interestRatePercent: loan.interestRatePercent ?? loan.annualInterestRate ?? 8.5,
+      tenureMonths: loan.tenureMonths || 48,
+      monthlyEmiAmount: loan.monthlyEmiAmount || 0,
+      paidEmisCount: loan.paidEmisCount ?? loan.totalPaidEmis ?? 0,
+      nextEmiDueDate: loan.nextEmiDueDate || '2026-09-05',
+      status: loan.status || 'active',
+    });
+    setIsLoanModalOpen(true);
+  };
+
   const handleSaveLoan = (e: React.FormEvent) => {
     e.preventDefault();
     const principal = Number(loanForm.principalAmount) || 0;
@@ -90,24 +240,107 @@ export const LoansPartnerEquity: React.FC<Props> = ({
     const totalLoanCost = emi * tenure;
     const balance = Math.max(0, totalLoanCost - emi * paid);
 
-    const newLoan: AssetLoan = {
-      id: `ln-${Date.now()}`,
-      machineName: loanForm.machineName || 'Equipment Asset',
-      machineCode: loanForm.machineCode || 'ARGO-4000',
-      financerName: loanForm.financerName || 'Commercial Bank',
-      loanAccountNo: loanForm.loanAccountNo || `LA-${Date.now()}`,
-      principalAmount: principal,
-      interestRatePercent: Number(loanForm.interestRatePercent) || 8.5,
-      tenureMonths: tenure,
-      monthlyEmiAmount: emi,
-      paidEmisCount: paid,
-      remainingBalance: balance,
-      nextEmiDueDate: loanForm.nextEmiDueDate || '2026-09-05',
-      status: 'active',
+    if (editingLoan && onUpdateLoan) {
+      const updated: AssetLoan = {
+        ...editingLoan,
+        machineName: loanForm.machineName || editingLoan.machineName,
+        machineCode: loanForm.machineCode || editingLoan.machineCode,
+        financerName: loanForm.financerName || editingLoan.financerName,
+        loanAccountNo: loanForm.loanAccountNo || editingLoan.loanAccountNo,
+        principalAmount: principal,
+        totalPrincipal: principal,
+        interestRatePercent: Number(loanForm.interestRatePercent) || 8.5,
+        annualInterestRate: Number(loanForm.interestRatePercent) || 8.5,
+        tenureMonths: tenure,
+        monthlyEmiAmount: emi,
+        paidEmisCount: paid,
+        remainingBalance: balance,
+        nextEmiDueDate: loanForm.nextEmiDueDate || editingLoan.nextEmiDueDate,
+        status: balance <= 0 ? 'closed' : 'active',
+      };
+      onUpdateLoan(updated);
+      setEditingLoan(null);
+    } else {
+      const newLoan: AssetLoan = {
+        id: `ln-${Date.now()}`,
+        machineName: loanForm.machineName || 'Equipment Asset',
+        machineCode: loanForm.machineCode || 'ARGO-4000',
+        financerName: loanForm.financerName || 'Commercial Bank',
+        loanAccountNo: loanForm.loanAccountNo || `LA-${Date.now()}`,
+        principalAmount: principal,
+        totalPrincipal: principal,
+        interestRatePercent: Number(loanForm.interestRatePercent) || 8.5,
+        annualInterestRate: Number(loanForm.interestRatePercent) || 8.5,
+        tenureMonths: tenure,
+        monthlyEmiAmount: emi,
+        paidEmisCount: paid,
+        remainingBalance: balance,
+        nextEmiDueDate: loanForm.nextEmiDueDate || '2026-09-05',
+        status: 'active',
+      };
+      onAddLoan(newLoan);
+    }
+
+    setIsLoanModalOpen(false);
+  };
+
+  const handleOpenRepayModal = (loan: AssetLoan) => {
+    setRepayLoanTarget(loan);
+    setRepayForm({
+      date: new Date().toISOString().split('T')[0],
+      amount: loan.monthlyEmiAmount || 0,
+      paymentMode: 'Auto-Debit (ECS/NACH)',
+      referenceNo: `UTR-${Date.now().toString().slice(-6)}`,
+      remarks: `Monthly EMI repayment for ${loan.machineCode} (${loan.financerName || 'Bank'}).`,
+      saveAsDraft: true,
+      voucherUrl: undefined,
+      voucherName: undefined,
+      voucherType: undefined,
+      voucherSize: undefined,
+    });
+  };
+
+  const handleSubmitRepay = (e: React.FormEvent, forceStatus?: 'DRAFT' | 'APPROVED') => {
+    e.preventDefault();
+    if (!repayLoanTarget) return;
+
+    const statusToUse = forceStatus || (repayForm.saveAsDraft ? 'DRAFT' : 'APPROVED');
+    const amountNum = Number(repayForm.amount) || 0;
+    const balance = repayLoanTarget.remainingBalance ?? repayLoanTarget.principalAmount ?? 0;
+    const rate = repayLoanTarget.interestRatePercent ?? repayLoanTarget.annualInterestRate ?? 8.5;
+    const { principalPortion, interestPortion } = calculateEmiPortions(balance, amountNum, rate);
+
+    const paymentRecord: EmiPaymentRecord = {
+      id: `emi-${statusToUse === 'DRAFT' ? 'draft' : 'pay'}-${Date.now()}`,
+      voucherNumber: `EMI-${statusToUse === 'DRAFT' ? 'DRAFT-' : ''}${Date.now().toString().slice(-4)}`,
+      loanId: repayLoanTarget.id,
+      machineId: repayLoanTarget.machineId,
+      machineCode: repayLoanTarget.machineCode || 'ARGO-4000',
+      financerName: repayLoanTarget.financerName || repayLoanTarget.financierBank || 'Financier',
+      loanAccountNo: repayLoanTarget.loanAccountNo,
+      paymentDate: repayForm.date,
+      date: repayForm.date,
+      amount: amountNum,
+      principalPortion,
+      interestPortion,
+      principalComponent: principalPortion,
+      interestComponent: interestPortion,
+      paymentMode: repayForm.paymentMode,
+      referenceNo: repayForm.referenceNo,
+      bankRef: repayForm.referenceNo,
+      remainingLoanBalance: Math.max(0, balance - amountNum),
+      installmentNo: (repayLoanTarget.paidEmisCount || 0) + 1,
+      totalInstallments: repayLoanTarget.tenureMonths || 48,
+      status: statusToUse,
+      remarks: repayForm.remarks,
+      voucherUrl: repayForm.voucherUrl,
+      voucherName: repayForm.voucherName,
+      voucherType: repayForm.voucherType,
+      voucherSize: repayForm.voucherSize,
     };
 
-    onAddLoan(newLoan);
-    setIsLoanModalOpen(false);
+    onRecordEmiPayment(repayLoanTarget.id, paymentRecord);
+    setRepayLoanTarget(null);
   };
 
   const handleSavePartner = (e: React.FormEvent) => {
@@ -137,90 +370,122 @@ export const LoansPartnerEquity: React.FC<Props> = ({
   };
 
   return (
-    <div className="space-y-6">
-      {/* Sub Tabs */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
-        <div className="flex overflow-x-auto pb-1 sm:pb-0 items-center gap-2 no-scrollbar">
+    <div className="space-y-4 max-w-5xl w-full min-w-0 mx-auto pb-10">
+      {/* 1. TOP HERO WIDGET: CAPITAL STRUCTURE & EQUITY TELEMETRY (Dashboard Blueprint) */}
+      <div className="relative overflow-hidden rounded-[2rem] bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 p-6 sm:p-7 text-white shadow-xl shadow-teal-500/15">
+        {/* Floating Orb Badge */}
+        <div className="absolute top-4 right-4 w-12 h-12 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center pointer-events-none">
+          <PieChart className="w-6 h-6 text-white" />
+        </div>
+
+        <div className="relative z-10 max-w-lg pr-12 sm:pr-0">
+          <span className="text-[11px] font-black uppercase tracking-wider text-teal-100">
+            Capital Structure & Partner Equity Distribution
+          </span>
+
+          <div className="flex flex-wrap items-baseline gap-2 sm:gap-3 my-2">
+            <span className="text-2xl sm:text-3xl lg:text-4xl font-black font-display tracking-tight text-white">
+              {formatCurrency(netProfit)}
+            </span>
+            <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-white/20 text-white backdrop-blur-sm">
+              Net Profit for Dividends
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-3 pt-3 border-t border-white/20 text-xs">
+            <div>
+              <p className="text-[10px] text-teal-100 uppercase font-black">Total Capital Base</p>
+              <p className="text-base font-bold font-mono text-white">{formatCurrency(totalCapitalInvested)}</p>
+            </div>
+            <div>
+              <p className="text-[10px] text-teal-100 uppercase font-black">Monthly Loan EMI</p>
+              <p className="text-base font-bold font-mono text-amber-200">{formatCurrency(totalMonthlyEmi)}</p>
+            </div>
+            <div className="col-span-2 sm:col-span-1 flex items-center gap-2 justify-start sm:justify-end">
+              {activeTab === 'loans' ? (
+                <button
+                  onClick={handleOpenAddLoan}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white/20 hover:bg-white/30 text-white text-xs font-bold transition active:scale-95 shadow-md backdrop-blur-sm"
+                >
+                  <PlusCircle className="w-3.5 h-3.5" />
+                  <span>+ Loan</span>
+                </button>
+              ) : (
+                <button
+                  onClick={() => setIsPartnerModalOpen(true)}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white/20 hover:bg-white/30 text-white text-xs font-bold transition active:scale-95 shadow-md backdrop-blur-sm"
+                >
+                  <PlusCircle className="w-3.5 h-3.5" />
+                  <span>+ Partner</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 2. SUB TABS & CONTROLS PILL BAR */}
+      <div className="flex flex-col md:flex-row items-center justify-between gap-3 bg-slate-900 dark:bg-black p-2 rounded-[2rem] border border-slate-800">
+        <div className="flex items-center gap-2 w-full md:w-auto overflow-x-auto scrollbar-none">
           <button
             onClick={() => setActiveTab('loans')}
-            className={`flex items-center gap-2 px-3.5 sm:px-4 py-2 text-xs font-bold rounded-lg transition whitespace-nowrap ${
+            className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl transition shrink-0 ${
               activeTab === 'loans'
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-300'
+                ? 'bg-orange-500 text-white shadow-md shadow-orange-500/20'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
             }`}
           >
-            <Landmark className="w-4 h-4" />
-            Asset Loans & EMIs ({loans.length})
+            <Landmark className="w-3.5 h-3.5" />
+            <span>Asset Loans ({loans.length})</span>
           </button>
           <button
             onClick={() => setActiveTab('equity')}
-            className={`flex items-center gap-2 px-3.5 sm:px-4 py-2 text-xs font-bold rounded-lg transition whitespace-nowrap ${
+            className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl transition shrink-0 ${
               activeTab === 'equity'
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-300'
+                ? 'bg-orange-500 text-white shadow-md shadow-orange-500/20'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
             }`}
           >
-            <PieChart className="w-4 h-4" />
-            Partner Equity & Dividends ({partners.length})
+            <PieChart className="w-3.5 h-3.5" />
+            <span>Partner Equity & Dividends ({partners.length})</span>
+          </button>
+          <button
+            onClick={() => setActiveTab('maintenance_splits')}
+            className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl transition shrink-0 ${
+              activeTab === 'maintenance_splits'
+                ? 'bg-orange-500 text-white shadow-md shadow-orange-500/20'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+            }`}
+          >
+            <Wrench className="w-3.5 h-3.5" />
+            <span>Shared Maintenance & Splits ({partnerMaintenanceExpenses.length})</span>
           </button>
         </div>
 
         <div className="flex items-center gap-2">
           {activeTab === 'loans' ? (
             <button
-              onClick={() => setIsLoanModalOpen(true)}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-900/20 transition active:scale-95"
+              onClick={handleOpenAddLoan}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition"
             >
-              <PlusCircle className="w-4 h-4" />
-              Add Financed Loan
+              <PlusCircle className="w-3.5 h-3.5" />
+              <span>Add Loan</span>
             </button>
-          ) : (
+          ) : activeTab === 'equity' ? (
             <button
               onClick={() => setIsPartnerModalOpen(true)}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-900/20 transition active:scale-95"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition"
             >
-              <PlusCircle className="w-4 h-4" />
-              Add Partner
+              <PlusCircle className="w-3.5 h-3.5" />
+              <span>Add Partner</span>
             </button>
-          )}
+          ) : null}
         </div>
       </div>
 
       {/* Loans View */}
       {activeTab === 'loans' && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
-                Total Monthly EMI Burden
-              </span>
-              <p className="text-xl font-bold font-mono text-slate-900 mt-1">
-                {formatCurrency(totalMonthlyEmi)}
-              </p>
-              <span className="text-[11px] text-slate-500">Auto-debit from current account</span>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
-                Total Capital Financed
-              </span>
-              <p className="text-xl font-bold font-mono text-slate-900 mt-1">
-                {formatCurrency(totalFinancedPrincipal)}
-              </p>
-              <span className="text-[11px] text-slate-500">Across all fleet loans</span>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
-                Active Loan Facilities
-              </span>
-              <p className="text-xl font-bold font-mono text-blue-600 mt-1">
-                {loans.filter((l) => l.status === 'active').length} Active
-              </p>
-              <span className="text-[11px] text-slate-500">Commercial equipment finance</span>
-            </div>
-          </div>
-
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {loans.map((loan) => {
               const machineName =
@@ -234,78 +499,93 @@ export const LoansPartnerEquity: React.FC<Props> = ({
               const tenure = loan.tenureMonths || 48;
               const progressPct = tenure > 0 ? Math.min(100, Math.round((paidCount / tenure) * 100)) : 0;
               const balance = loan.remainingBalance ?? loan.outstandingPrincipalEstimate ?? 0;
+              const estMonthlyInterest = calculateMonthlyInterest(balance, interestRate);
 
               return (
                 <div
                   key={loan.id}
-                  className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-3"
+                  className="rounded-[2rem] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-3 hover:shadow-md transition text-slate-800 dark:text-white flex flex-col justify-between"
                 >
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <span className="font-mono text-xs font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                        {loan.machineCode || 'ASSET'}
-                      </span>
-                      <h3 className="text-sm font-bold text-slate-900 mt-1.5">{machineName}</h3>
-                      <p className="text-xs text-slate-500">{financer}</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-mono font-bold text-blue-700">
-                        {interestRate}% p.a.
-                      </span>
-                      {onDeleteLoan && (
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between">
+                      <div>
+                        <span className="font-mono text-xs font-bold text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-950/50 px-2 py-0.5 rounded-lg border border-orange-200 dark:border-orange-900/50">
+                          {loan.machineCode || 'ASSET'}
+                        </span>
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white mt-1.5">{machineName}</h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">{financer} • A/c {loan.loanAccountNo}</p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-mono font-bold text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-950/40 px-2 py-0.5 rounded-lg border border-orange-200 dark:border-orange-900/40">
+                          {interestRate}% p.a.
+                        </span>
                         <button
-                          onClick={() => {
-                            if (confirm(`Delete loan record for ${machineName}?`)) {
-                              onDeleteLoan(loan.id);
-                            }
-                          }}
-                          className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition"
-                          title="Delete Loan Facility"
+                          onClick={() => handleEditLoan(loan)}
+                          className="p-1.5 text-slate-400 hover:text-orange-500 hover:bg-orange-50 dark:hover:bg-slate-800 rounded-xl transition"
+                          title="Edit Loan Facility & Modify Loan Amount"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Edit2 className="w-3.5 h-3.5" />
                         </button>
-                      )}
+                        {onDeleteLoan && (
+                          <button
+                            onClick={() => {
+                              setDeleteLoanTarget(loan);
+                            }}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-slate-800 rounded-xl transition"
+                            title="Delete Loan Facility"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Progress Bar */}
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-xs text-slate-600 dark:text-slate-300">
+                        <span>Repaid: {paidCount} of {tenure} EMIs</span>
+                        <span className="font-bold text-slate-900 dark:text-white">{progressPct}%</span>
+                      </div>
+                      <div className="w-full bg-slate-100 dark:bg-slate-800 rounded-full h-2 overflow-hidden border border-slate-200 dark:border-slate-700">
+                        <div
+                          className="bg-orange-500 h-full rounded-full transition-all"
+                          style={{ width: `${progressPct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 text-xs">
+                      <div>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase block font-semibold">Principal Financed</span>
+                        <span className="font-mono font-bold text-slate-900 dark:text-white text-xs">
+                          {formatCurrency(loan.principalAmount ?? loan.totalPrincipal ?? 0)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase block font-semibold">Monthly EMI</span>
+                        <span className="font-mono font-bold text-slate-900 dark:text-white text-xs">
+                          {formatCurrency(loan.monthlyEmiAmount || 0)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase block font-semibold">Monthly Interest</span>
+                        <span className="font-mono font-bold text-amber-600 dark:text-amber-400 text-xs">
+                          ~{formatCurrency(estMonthlyInterest)}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
-                  {/* Progress Bar */}
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-xs text-slate-600">
-                      <span>Repaid: {paidCount} of {tenure} EMIs</span>
-                      <span className="font-bold text-slate-900">{progressPct}%</span>
-                    </div>
-                    <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden border border-slate-200">
-                      <div
-                        className="bg-blue-600 h-full rounded-full transition-all"
-                        style={{ width: `${progressPct}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs">
-                    <div>
-                      <span className="text-[10px] text-slate-500 uppercase block font-semibold">Monthly EMI</span>
-                      <span className="font-mono font-bold text-slate-900 text-sm">
-                        {formatCurrency(loan.monthlyEmiAmount || 0)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-500 uppercase block font-semibold">Next Due Date</span>
-                      <span className="font-mono font-bold text-slate-800">
-                        {formatDate(loan.nextEmiDueDate || loan.endDate || '2026-09-05')}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
-                    <span className="text-xs text-slate-600">
-                      Balance: <strong className="text-rose-600 font-mono">{formatCurrency(balance)}</strong>
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                    <span className="text-xs text-slate-600 dark:text-slate-400">
+                      Balance: <strong className="text-rose-600 dark:text-rose-400 font-mono">{formatCurrency(balance)}</strong>
                     </span>
                     <button
-                      onClick={() => onRecordEmiPayment(loan.id)}
-                      className="px-3.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold border border-emerald-200 transition"
+                      onClick={() => handleOpenRepayModal(loan)}
+                      className="px-3.5 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 text-emerald-700 dark:text-emerald-400 text-xs font-bold border border-emerald-200 dark:border-emerald-800 transition active:scale-95 flex items-center gap-1.5"
                     >
-                      ✓ Record EMI Debit
+                      <CreditCard className="w-3.5 h-3.5" />
+                      <span>Record Repayment</span>
                     </button>
                   </div>
                 </div>
@@ -318,24 +598,6 @@ export const LoansPartnerEquity: React.FC<Props> = ({
       {/* Partner Equity View */}
       {activeTab === 'equity' && (
         <div className="space-y-4">
-          <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <span className="text-xs font-bold text-blue-600 uppercase tracking-wider block">
-                Net Operating Profit for Dividend Pool
-              </span>
-              <p className="text-3xl font-black font-mono text-slate-900 mt-1">
-                {formatCurrency(netProfit)}
-              </p>
-              <p className="text-xs text-slate-500 mt-1">
-                Automated pro-rata equity split calculated in real-time from master cashbook revenues & expenses.
-              </p>
-            </div>
-            <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 text-xs space-y-1">
-              <p className="text-slate-600">Total Capital Base: <strong className="text-slate-900 font-mono">{formatCurrency(totalCapitalInvested)}</strong></p>
-              <p className="text-slate-600">Total Partners: <strong className="text-slate-900 font-semibold">{partners.length} Shareholders</strong></p>
-            </div>
-          </div>
-
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {partners.map((p) => {
               const partnerName = p.partnerName || p.name || 'Partner';
@@ -350,26 +612,24 @@ export const LoansPartnerEquity: React.FC<Props> = ({
               return (
                 <div
                   key={p.id}
-                  className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-3 flex flex-col justify-between"
+                  className="rounded-[2rem] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-3 flex flex-col justify-between hover:shadow-md transition text-slate-800 dark:text-white"
                 >
                   <div className="space-y-2">
                     <div className="flex items-start justify-between">
                       <div>
-                        <h3 className="text-base font-bold text-slate-900">{partnerName}</h3>
-                        <span className="text-xs text-slate-500">{phone || 'Partner'}</span>
+                        <h3 className="text-base font-bold text-slate-900 dark:text-white">{partnerName}</h3>
+                        <span className="text-xs text-slate-500 dark:text-slate-400">{phone || 'Partner'}</span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-xs font-mono font-bold">
+                        <span className="px-2.5 py-1 rounded-lg bg-orange-50 dark:bg-orange-950/50 text-orange-600 dark:text-orange-400 border border-orange-200 dark:border-orange-900/50 text-xs font-mono font-bold">
                           {ownership}% Equity
                         </span>
                         {onDeletePartner && (
                           <button
                             onClick={() => {
-                              if (confirm(`Delete partner record for ${partnerName}?`)) {
-                                onDeletePartner(p.id);
-                              }
+                              setDeletePartnerTarget(p);
                             }}
-                            className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition"
+                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-slate-800 rounded-xl transition"
                             title="Delete Partner Account"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -378,34 +638,58 @@ export const LoansPartnerEquity: React.FC<Props> = ({
                       </div>
                     </div>
 
-                    <div className="space-y-1.5 text-xs text-slate-600 pt-2 border-t border-slate-100">
+                    <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300 pt-2 border-t border-slate-100 dark:border-slate-800">
                       <div className="flex justify-between">
-                        <span className="text-slate-500">Capital Invested:</span>
-                        <span className="font-mono font-semibold text-slate-800">{formatCurrency(capital)}</span>
+                        <span className="text-slate-500 dark:text-slate-400">Capital Invested:</span>
+                        <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">{formatCurrency(capital)}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-slate-500">Calculated Profit Share:</span>
-                        <span className="font-mono font-bold text-emerald-600">{formatCurrency(profitShare)}</span>
+                        <span className="text-slate-500 dark:text-slate-400">Calculated Profit Share:</span>
+                        <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">{formatCurrency(profitShare)}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-slate-500">Draws / Withdrawals:</span>
-                        <span className="font-mono text-rose-600">-{formatCurrency(draws)}</span>
+                        <span className="text-slate-500 dark:text-slate-400">Draws / Withdrawals:</span>
+                        <span className="font-mono text-rose-600 dark:text-rose-400">-{formatCurrency(draws)}</span>
                       </div>
+
+                      {/* Partner Shared Maintenance Split info */}
+                      {partnerMaintenanceSummary[p.id] && partnerMaintenanceSummary[p.id].totalAllocated > 0 && (
+                        <div className="pt-1.5 mt-1 border-t border-slate-100 dark:border-slate-800 text-[11px] space-y-0.5">
+                          <div className="flex justify-between">
+                            <span className="text-slate-500">Shared Maintenance Share:</span>
+                            <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
+                              {formatCurrency(partnerMaintenanceSummary[p.id].totalAllocated)}
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-500">Settled Maintenance:</span>
+                            <span className="font-mono text-emerald-600 dark:text-emerald-400 font-semibold">
+                              {formatCurrency(partnerMaintenanceSummary[p.id].totalSettled)}
+                            </span>
+                          </div>
+                          {partnerMaintenanceSummary[p.id].pending > 0 && (
+                            <div className="flex justify-between font-bold text-amber-600 dark:text-amber-400">
+                              <span>Pending Maintenance Split:</span>
+                              <span className="font-mono">{formatCurrency(partnerMaintenanceSummary[p.id].pending)}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
 
-                    <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex justify-between items-center text-xs">
-                      <span className="text-slate-700 font-semibold">Net Dividend Due:</span>
-                      <span className="font-mono font-black text-sm text-slate-900">{formatCurrency(netReceivableDividend)}</span>
+                    <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 flex justify-between items-center text-xs">
+                      <span className="text-slate-700 dark:text-slate-300 font-semibold">Net Dividend Due:</span>
+                      <span className="font-mono font-black text-sm text-slate-900 dark:text-white">{formatCurrency(netReceivableDividend)}</span>
                     </div>
                   </div>
 
-                  <div className="pt-3 border-t border-slate-100">
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
                     <button
                       onClick={() => {
                         setSelectedPartnerForDraw(p);
                         setIsDrawModalOpen(true);
                       }}
-                      className="w-full py-2 px-3 rounded-lg bg-blue-50 hover:bg-blue-100 text-xs font-bold text-blue-700 border border-blue-200 transition"
+                      className="w-full py-2 px-3 rounded-xl bg-orange-50 dark:bg-orange-950/40 hover:bg-orange-100 text-xs font-bold text-orange-600 dark:text-orange-400 border border-orange-200 dark:border-orange-900/40 transition active:scale-98"
                     >
                       + Record Partner Drawing
                     </button>
@@ -417,9 +701,24 @@ export const LoansPartnerEquity: React.FC<Props> = ({
         </div>
       )}
 
+      {/* Shared Maintenance & Partner Splits View */}
+      {activeTab === 'maintenance_splits' && (
+        <PartnerMaintenanceSplitManager
+          expenses={partnerMaintenanceExpenses}
+          partners={partners}
+          machines={machines}
+          settings={settings || ({ companyName: 'Master Machinery' } as any)}
+          lang={lang}
+          onAddExpense={onAddPartnerMaintenanceExpense || (() => {})}
+          onUpdateExpense={onUpdatePartnerMaintenanceExpense || (() => {})}
+          onDeleteExpense={onDeletePartnerMaintenanceExpense || (() => {})}
+          onSettleSplit={onSettlePartnerSplit}
+        />
+      )}
+
       {/* Record Partner Draw Modal */}
       {isDrawModalOpen && selectedPartnerForDraw && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 overflow-y-auto">
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
             <div className="flex items-center justify-between px-6 py-4 bg-slate-900 text-white border-b border-slate-800">
               <h3 className="text-sm font-bold uppercase tracking-wider">Record Partner Profit Drawing</h3>
@@ -444,7 +743,7 @@ export const LoansPartnerEquity: React.FC<Props> = ({
                   step="1000"
                   value={drawAmount}
                   onChange={(e) => setDrawAmount(parseFloat(e.target.value))}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3.5 py-2 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-blue-500"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3.5 py-2 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-orange-500"
                 />
               </div>
 
@@ -458,7 +757,7 @@ export const LoansPartnerEquity: React.FC<Props> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-900/20"
+                  className="px-5 py-2 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold shadow-md shadow-orange-900/20"
                 >
                   Save Partner Draw
                 </button>
@@ -468,97 +767,164 @@ export const LoansPartnerEquity: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Add Loan Modal */}
+      {/* Add / Edit Loan Facility Modal (Enables Modifying Loan Amounts & Automated Monthly Interest Calculation) */}
       {isLoanModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 overflow-y-auto">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl my-2 sm:my-auto animate-in fade-in duration-150">
             <div className="flex items-center justify-between px-6 py-4 bg-slate-900 text-white border-b border-slate-800">
               <h3 className="text-sm font-bold uppercase tracking-wider flex items-center gap-2">
-                <Landmark className="w-4 h-4 text-blue-400" />
-                Add Commercial Asset Loan Facility
+                <Landmark className="w-4 h-4 text-orange-400" />
+                <span>{editingLoan ? 'Modify Loan Amount & Parameters' : 'Add Commercial Asset Loan Facility'}</span>
               </h3>
               <button onClick={() => setIsLoanModalOpen(false)} className="text-slate-400 hover:text-white">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveLoan} className="p-6 space-y-4 text-slate-800">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Equipment Name</label>
-                <input
-                  type="text"
-                  required
-                  value={loanForm.machineName}
-                  onChange={(e) => setLoanForm({ ...loanForm, machineName: e.target.value })}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
-                />
+            <form onSubmit={handleSaveLoan} className="p-6 space-y-4 text-slate-800 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Equipment Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={loanForm.machineName}
+                    onChange={(e) => setLoanForm({ ...loanForm, machineName: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-orange-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Equipment Code *</label>
+                  <input
+                    type="text"
+                    required
+                    value={loanForm.machineCode}
+                    onChange={(e) => setLoanForm({ ...loanForm, machineCode: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-orange-500"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Financer / Bank</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Financer / Bank *</label>
                   <input
                     type="text"
                     required
                     placeholder="e.g. HDFC Commercial Finance"
                     value={loanForm.financerName}
                     onChange={(e) => setLoanForm({ ...loanForm, financerName: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-orange-500"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Loan Account No.</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Loan Account No. *</label>
                   <input
                     type="text"
+                    required
                     placeholder="e.g. LN-9988112"
                     value={loanForm.loanAccountNo}
                     onChange={(e) => setLoanForm({ ...loanForm, loanAccountNo: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-500"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-orange-500"
                   />
                 </div>
+              </div>
+
+              {/* Principal Amount (Loan Amount) & Automated Calculation Trigger */}
+              <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-amber-900 flex items-center gap-1.5 text-xs">
+                    <Calculator className="w-3.5 h-3.5 text-amber-600" />
+                    Loan Amount & Automated Interest Engine
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleAutoCalculateInterest}
+                    className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[10px] font-bold shadow-xs transition"
+                  >
+                    ⚡ Auto-Calculate EMI
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Loan Amount / Principal (₹) *</label>
+                    <input
+                      type="number"
+                      required
+                      min="10000"
+                      value={loanForm.principalAmount}
+                      onChange={(e) => setLoanForm({ ...loanForm, principalAmount: parseFloat(e.target.value) || 0 })}
+                      className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-orange-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Interest Rate (% p.a.) *</label>
+                    <input
+                      type="number"
+                      step="0.05"
+                      required
+                      value={loanForm.interestRatePercent}
+                      onChange={(e) => setLoanForm({ ...loanForm, interestRatePercent: parseFloat(e.target.value) || 0 })}
+                      className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-orange-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Tenure (Months) *</label>
+                    <input
+                      type="number"
+                      required
+                      value={loanForm.tenureMonths}
+                      onChange={(e) => setLoanForm({ ...loanForm, tenureMonths: parseInt(e.target.value) || 0 })}
+                      className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-orange-500"
+                    />
+                  </div>
+                </div>
+
+                {/* Live Calculated Stats */}
+                {(() => {
+                  const p = Number(loanForm.principalAmount) || 0;
+                  const r = Number(loanForm.interestRatePercent) || 8.5;
+                  const t = Number(loanForm.tenureMonths) || 48;
+                  const summary = getLoanCalculationSummary(p, r, t);
+                  return (
+                    <div className="grid grid-cols-3 gap-2 pt-1 text-[10px] text-slate-600 border-t border-amber-200">
+                      <div>
+                        <span className="block text-slate-400">Monthly Interest</span>
+                        <strong className="text-amber-800 font-mono">{formatCurrency(summary.monthlyInterestEstimate)}/mo</strong>
+                      </div>
+                      <div>
+                        <span className="block text-slate-400">Total Interest</span>
+                        <strong className="text-rose-700 font-mono">{formatCurrency(summary.totalInterestPayable)}</strong>
+                      </div>
+                      <div>
+                        <span className="block text-slate-400">Total Repayment</span>
+                        <strong className="text-slate-800 font-mono">{formatCurrency(summary.totalRepayment)}</strong>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Principal (₹)</label>
-                  <input
-                    type="number"
-                    required
-                    value={loanForm.principalAmount}
-                    onChange={(e) => setLoanForm({ ...loanForm, principalAmount: parseFloat(e.target.value) })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Interest (% p.a.)</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={loanForm.interestRatePercent}
-                    onChange={(e) => setLoanForm({ ...loanForm, interestRatePercent: parseFloat(e.target.value) })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Monthly EMI (₹)</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Monthly EMI Amount (₹) *</label>
                   <input
                     type="number"
                     required
                     value={loanForm.monthlyEmiAmount}
-                    onChange={(e) => setLoanForm({ ...loanForm, monthlyEmiAmount: parseFloat(e.target.value) })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 font-bold focus:outline-none focus:border-blue-500"
+                    onChange={(e) => setLoanForm({ ...loanForm, monthlyEmiAmount: parseFloat(e.target.value) || 0 })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 font-bold focus:outline-none focus:border-orange-500"
                   />
                 </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Tenure (Months)</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Paid EMIs Count</label>
                   <input
                     type="number"
-                    value={loanForm.tenureMonths}
-                    onChange={(e) => setLoanForm({ ...loanForm, tenureMonths: parseInt(e.target.value) })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-500"
+                    min="0"
+                    value={loanForm.paidEmisCount}
+                    onChange={(e) => setLoanForm({ ...loanForm, paidEmisCount: parseInt(e.target.value) || 0 })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-orange-500"
                   />
                 </div>
                 <div>
@@ -567,7 +933,7 @@ export const LoansPartnerEquity: React.FC<Props> = ({
                     type="date"
                     value={loanForm.nextEmiDueDate}
                     onChange={(e) => setLoanForm({ ...loanForm, nextEmiDueDate: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-orange-500"
                   />
                 </div>
               </div>
@@ -582,10 +948,167 @@ export const LoansPartnerEquity: React.FC<Props> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-900/20"
+                  className="px-5 py-2 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold shadow-md shadow-orange-900/20"
                 >
-                  Save Loan
+                  {editingLoan ? 'Update Loan Facility' : 'Save Loan'}
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Record Repayment Modal (Drafts & Receipt Attachment Support) */}
+      {repayLoanTarget && (
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl my-2 sm:my-auto animate-in fade-in duration-150">
+            <div className="flex items-center justify-between px-6 py-4 bg-slate-900 text-white border-b border-slate-800">
+              <h3 className="text-sm font-bold uppercase tracking-wider flex items-center gap-2">
+                <CreditCard className="w-4 h-4 text-emerald-400" />
+                <span>Record Loan Repayment (Draft or Confirm)</span>
+              </h3>
+              <button onClick={() => setRepayLoanTarget(null)} className="text-slate-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={(e) => handleSubmitRepay(e)} className="p-6 space-y-4 text-slate-800 text-xs">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-2 gap-2 text-xs">
+                <div>
+                  <span className="text-[10px] text-slate-400 uppercase font-bold">Equipment</span>
+                  <p className="font-bold text-slate-900">{repayLoanTarget.machineCode} - {repayLoanTarget.machineName}</p>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 uppercase font-bold">Financier / A/c</span>
+                  <p className="text-slate-700">{repayLoanTarget.financerName || repayLoanTarget.financierBank} • {repayLoanTarget.loanAccountNo}</p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Repayment Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={repayForm.date}
+                    onChange={(e) => setRepayForm({ ...repayForm, date: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-orange-500 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Repayment Amount (₹) *</label>
+                  <input
+                    type="number"
+                    required
+                    min="100"
+                    value={repayForm.amount}
+                    onChange={(e) => setRepayForm({ ...repayForm, amount: parseFloat(e.target.value) || 0 })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-orange-500"
+                  />
+                </div>
+              </div>
+
+              {/* Automated Monthly Interest Split Preview */}
+              {(() => {
+                const amt = Number(repayForm.amount) || 0;
+                const bal = repayLoanTarget.remainingBalance ?? repayLoanTarget.principalAmount ?? 0;
+                const rate = repayLoanTarget.interestRatePercent ?? repayLoanTarget.annualInterestRate ?? 8.5;
+                const { principalPortion, interestPortion } = calculateEmiPortions(bal, amt, rate);
+                return (
+                  <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl grid grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <span className="text-[10px] text-emerald-800 uppercase font-bold block">Principal Component</span>
+                      <strong className="text-emerald-900 font-mono">{formatCurrency(principalPortion)}</strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-amber-800 uppercase font-bold block">Interest Component</span>
+                      <strong className="text-amber-900 font-mono">{formatCurrency(interestPortion)}</strong>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Payment Mode</label>
+                  <select
+                    value={repayForm.paymentMode}
+                    onChange={(e) => setRepayForm({ ...repayForm, paymentMode: e.target.value as any })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-orange-500"
+                  >
+                    <option value="Auto-Debit (ECS/NACH)">Auto-Debit (ECS/NACH)</option>
+                    <option value="Bank Transfer (NEFT/RTGS)">Bank Transfer (NEFT/RTGS)</option>
+                    <option value="Cheque">Bank Cheque</option>
+                    <option value="UPI">UPI Direct</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Bank UTR / Ref Number</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. UTR-99881122"
+                    value={repayForm.referenceNo}
+                    onChange={(e) => setRepayForm({ ...repayForm, referenceNo: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-orange-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Narration & Remarks</label>
+                <input
+                  type="text"
+                  value={repayForm.remarks}
+                  onChange={(e) => setRepayForm({ ...repayForm, remarks: e.target.value })}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-orange-500"
+                />
+              </div>
+
+              {/* Bank-issued payment receipt attachment */}
+              <div>
+                <VoucherUploadZone
+                  voucherUrl={repayForm.voucherUrl}
+                  voucherName={repayForm.voucherName}
+                  voucherType={repayForm.voucherType}
+                  voucherSize={repayForm.voucherSize}
+                  onVoucherChange={(data) =>
+                    setRepayForm((prev) => ({
+                      ...prev,
+                      voucherUrl: data.voucherUrl,
+                      voucherName: data.voucherName,
+                      voucherType: data.voucherType,
+                      voucherSize: data.voucherSize,
+                    }))
+                  }
+                  label="Attach Bank-Issued Payment Receipt / UTR Slip"
+                  subLabel="Upload official bank advice slip, debit screenshot or receipt (PNG, JPG, PDF)"
+                />
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setRepayLoanTarget(null)}
+                  className="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold w-full sm:w-auto"
+                >
+                  Cancel
+                </button>
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={(e) => handleSubmitRepay(e, 'DRAFT')}
+                    className="px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-xs font-bold transition flex-1 sm:flex-initial"
+                  >
+                    Save as Draft Repayment
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => handleSubmitRepay(e, 'APPROVED')}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-900/20 transition flex-1 sm:flex-initial"
+                  >
+                    Post to Master Ledger
+                  </button>
+                </div>
               </div>
             </form>
           </div>
@@ -594,7 +1117,7 @@ export const LoansPartnerEquity: React.FC<Props> = ({
 
       {/* Add Partner Modal */}
       {isPartnerModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 overflow-y-auto">
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
             <div className="flex items-center justify-between px-6 py-4 bg-slate-900 text-white border-b border-slate-800">
               <h3 className="text-sm font-bold uppercase tracking-wider flex items-center gap-2">
@@ -615,7 +1138,7 @@ export const LoansPartnerEquity: React.FC<Props> = ({
                   placeholder="e.g. Vikramaditya Solanki"
                   value={partnerForm.partnerName}
                   onChange={(e) => setPartnerForm({ ...partnerForm, partnerName: e.target.value })}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-orange-500"
                 />
               </div>
 
@@ -628,7 +1151,7 @@ export const LoansPartnerEquity: React.FC<Props> = ({
                     required
                     value={partnerForm.ownershipPercent}
                     onChange={(e) => setPartnerForm({ ...partnerForm, ownershipPercent: parseFloat(e.target.value) })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 font-bold focus:outline-none focus:border-blue-500"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 font-bold focus:outline-none focus:border-orange-500"
                   />
                 </div>
                 <div>
@@ -637,7 +1160,7 @@ export const LoansPartnerEquity: React.FC<Props> = ({
                     type="number"
                     value={partnerForm.initialCapitalInvested}
                     onChange={(e) => setPartnerForm({ ...partnerForm, initialCapitalInvested: parseFloat(e.target.value) })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-500"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-orange-500"
                   />
                 </div>
               </div>
@@ -652,7 +1175,7 @@ export const LoansPartnerEquity: React.FC<Props> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-900/20"
+                  className="px-5 py-2 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold shadow-md shadow-orange-900/20"
                 >
                   Save Partner
                 </button>
@@ -661,6 +1184,36 @@ export const LoansPartnerEquity: React.FC<Props> = ({
           </div>
         </div>
       )}
+
+      {/* Delete Loan Confirmation Modal */}
+      <ConfirmDeleteModal
+        isOpen={!!deleteLoanTarget}
+        title={lang === 'gu' ? 'લોન રેકોર્ડ કાઢી નાખો' : lang === 'hi' ? 'ऋण रिकॉर्ड हटाएं' : 'Delete Loan Facility'}
+        itemName={deleteLoanTarget ? `${deleteLoanTarget.machineCode || deleteLoanTarget.machineName} • ${deleteLoanTarget.financerName || 'Financer'}` : ''}
+        lang={lang}
+        onConfirm={() => {
+          if (deleteLoanTarget && onDeleteLoan) {
+            onDeleteLoan(deleteLoanTarget.id);
+            setDeleteLoanTarget(null);
+          }
+        }}
+        onClose={() => setDeleteLoanTarget(null)}
+      />
+
+      {/* Delete Partner Confirmation Modal */}
+      <ConfirmDeleteModal
+        isOpen={!!deletePartnerTarget}
+        title={lang === 'gu' ? 'ભાગીદાર ખાતું કાઢી નાખો' : lang === 'hi' ? 'ભાગીદાર ખાતું કાઢી નાખો' : 'Delete Partner Equity Record'}
+        itemName={deletePartnerTarget ? `${deletePartnerTarget.partnerName || deletePartnerTarget.name} • ${deletePartnerTarget.ownershipPercent ?? deletePartnerTarget.sharePercent}% Equity` : ''}
+        lang={lang}
+        onConfirm={() => {
+          if (deletePartnerTarget && onDeletePartner) {
+            onDeletePartner(deletePartnerTarget.id);
+            setDeletePartnerTarget(null);
+          }
+        }}
+        onClose={() => setDeletePartnerTarget(null)}
+      />
     </div>
   );
 };

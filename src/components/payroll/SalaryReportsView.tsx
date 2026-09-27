@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { PrintableCompanyLogo } from '../PrintableCompanyLogo';
 import { StaffMember, PayrollRecord, SalaryAdvance, CompanySettings, Language } from '../../types/erp';
 import { formatCurrency, formatDate } from '../../utils/formatters';
 import {
@@ -227,7 +228,7 @@ export const SalaryReportsView: React.FC<Props> = ({
             onClick={() => setSelectedReport('master_register')}
             className={`px-3.5 py-2 text-xs font-bold rounded-lg transition whitespace-nowrap ${
               selectedReport === 'master_register'
-                ? 'bg-blue-600 text-white shadow-sm'
+                ? 'bg-orange-500 text-white shadow-sm'
                 : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200'
             }`}
           >
@@ -237,7 +238,7 @@ export const SalaryReportsView: React.FC<Props> = ({
             onClick={() => setSelectedReport('bank_neft')}
             className={`px-3.5 py-2 text-xs font-bold rounded-lg transition whitespace-nowrap ${
               selectedReport === 'bank_neft'
-                ? 'bg-blue-600 text-white shadow-sm'
+                ? 'bg-orange-500 text-white shadow-sm'
                 : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200'
             }`}
           >
@@ -247,7 +248,7 @@ export const SalaryReportsView: React.FC<Props> = ({
             onClick={() => setSelectedReport('advance_audit')}
             className={`px-3.5 py-2 text-xs font-bold rounded-lg transition whitespace-nowrap ${
               selectedReport === 'advance_audit'
-                ? 'bg-blue-600 text-white shadow-sm'
+                ? 'bg-orange-500 text-white shadow-sm'
                 : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200'
             }`}
           >
@@ -260,7 +261,7 @@ export const SalaryReportsView: React.FC<Props> = ({
             <select
               value={selectedMonth}
               onChange={(e) => setSelectedMonth(e.target.value)}
-              className="bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs text-slate-900 font-bold focus:outline-none focus:border-blue-500"
+              className="bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs text-slate-900 font-bold focus:outline-none focus:border-orange-500"
             >
               {availableMonths.map((m) => (
                 <option key={m} value={m}>
@@ -292,13 +293,21 @@ export const SalaryReportsView: React.FC<Props> = ({
       {selectedReport === 'master_register' && (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs space-y-4 p-3 sm:p-5">
           <div className="border-b border-slate-200 pb-3 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-            <div>
-              <h2 className="text-sm sm:text-base font-extrabold text-slate-900 uppercase tracking-tight">
-                {settings.companyName || 'ARGO 4000 FLEET MANAGEMENT'} - MONTHLY SALARY REGISTER
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Staff Wage, Overtime, Site Food Batta & Advance Sheet • Period: <strong>{selectedMonth}</strong>
-              </p>
+            <div className="flex items-center gap-3">
+              <PrintableCompanyLogo
+                logoUrl={settings.logoUrl}
+                alt="Company Logo"
+                className="w-16 h-16 sm:w-20 sm:h-20 rounded border border-slate-200 p-0.5 hidden print:block bg-white shrink-0"
+                fallbackVariant="badge"
+              />
+              <div>
+                <h2 className="text-sm sm:text-base font-extrabold text-slate-900 uppercase tracking-tight">
+                  {settings.companyName || 'Adrino Constructions'} - MONTHLY SALARY REGISTER
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Staff Wage, Overtime, Site Food Batta & Advance Sheet • Period: <strong>{selectedMonth}</strong>
+                </p>
+              </div>
             </div>
             <div className="sm:text-right">
               <span className="text-[10px] uppercase font-bold text-slate-500 block">Total Net Wage Payout</span>
@@ -469,7 +478,7 @@ export const SalaryReportsView: React.FC<Props> = ({
           <div className="border-b border-slate-200 pb-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
               <h2 className="text-sm sm:text-base font-extrabold text-slate-900 uppercase tracking-tight flex items-center gap-2">
-                <Building2 className="w-5 h-5 text-blue-600" />
+                <Building2 className="w-5 h-5 text-orange-500" />
                 BANK NEFT / RTGS PAYOUT BATCH SHEET
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -478,7 +487,7 @@ export const SalaryReportsView: React.FC<Props> = ({
             </div>
             <button
               onClick={handleCopyNEFTData}
-              className="px-3.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold flex items-center gap-1.5 transition"
+              className="px-3.5 py-1.5 rounded-lg bg-orange-50 hover:bg-orange-100 text-orange-600 border border-orange-200 text-xs font-bold flex items-center gap-1.5 transition"
             >
               <Copy className="w-3.5 h-3.5" />
               {copySuccess ? 'Copied to Clipboard!' : 'Copy Batch Data'}
@@ -513,7 +522,7 @@ export const SalaryReportsView: React.FC<Props> = ({
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-400 text-[10px]">IFSC:</span>
-                      <span className="font-mono text-blue-700 font-semibold">
+                      <span className="font-mono text-orange-600 font-semibold">
                         {pay.bankIfsc || staffMember?.bankIfsc || 'SBIN0001234'}
                       </span>
                     </div>
@@ -549,7 +558,7 @@ export const SalaryReportsView: React.FC<Props> = ({
                       <td className="py-3 px-3 font-mono font-bold text-slate-800">
                         {pay.bankAccountNo || staffMember?.bankAccountNo || '30987123456'}
                       </td>
-                      <td className="py-3 px-3 font-mono text-blue-700 font-semibold">
+                      <td className="py-3 px-3 font-mono text-orange-600 font-semibold">
                         {pay.bankIfsc || staffMember?.bankIfsc || 'SBIN0001234'}
                       </td>
                       <td className="py-3 px-3 text-right font-mono font-black text-sm text-slate-900">
@@ -619,7 +628,7 @@ export const SalaryReportsView: React.FC<Props> = ({
                           ? 'bg-emerald-100 text-emerald-800'
                           : isHighRisk
                           ? 'bg-rose-100 text-rose-800'
-                          : 'bg-blue-100 text-blue-800'
+                          : 'bg-orange-100 text-orange-800'
                       }`}
                     >
                       {a.outstanding === 0 ? 'Clear (0)' : isHighRisk ? 'Moderate' : 'Low (<30%)'}
@@ -689,7 +698,7 @@ export const SalaryReportsView: React.FC<Props> = ({
                               ? 'bg-emerald-100 text-emerald-800'
                               : isHighRisk
                               ? 'bg-rose-100 text-rose-800'
-                              : 'bg-blue-100 text-blue-800'
+                              : 'bg-orange-100 text-orange-800'
                           }`}
                         >
                           {a.outstanding === 0 ? 'Clear (0)' : isHighRisk ? 'Moderate' : 'Low (<30%)'}

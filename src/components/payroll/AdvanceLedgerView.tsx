@@ -3,7 +3,6 @@ import { StaffMember, SalaryAdvance, CompanySettings, Language } from '../../typ
 import {
   formatCurrency,
   formatDate,
-  createWhatsAppAdvanceReceiptLink,
 } from '../../utils/formatters';
 import {
   CreditCard,
@@ -20,6 +19,8 @@ import {
   Receipt,
   FileSpreadsheet,
 } from 'lucide-react';
+import { UniversalShareModal, SharePayload } from '../UniversalShareModal';
+import { ConfirmDeleteModal } from '../ConfirmDeleteModal';
 
 interface Props {
   staff: StaffMember[];
@@ -35,6 +36,7 @@ export const AdvanceLedgerView: React.FC<Props> = ({
   staff,
   advances,
   settings,
+  lang = 'en',
   onOpenDisburseModal,
   onDeleteAdvance,
   onToggleAdvanceStatus,
@@ -43,6 +45,37 @@ export const AdvanceLedgerView: React.FC<Props> = ({
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'RECOVERED'>('ALL');
   const [staffFilter, setStaffFilter] = useState<string>('ALL');
   const [modeFilter, setModeFilter] = useState<string>('ALL');
+  const [sharePayload, setSharePayload] = useState<SharePayload | null>(null);
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [deleteAdvanceTarget, setDeleteAdvanceTarget] = useState<SalaryAdvance | null>(null);
+
+  const handleShareAdvance = (adv: SalaryAdvance) => {
+    const staffMember = staff.find((s) => s.id === adv.staffId);
+    const formattedText = `*SALARY ADVANCE RECEIPT - ${settings.companyName || 'ADRINO CONSTRUCTIONS'}*
+━━━━━━━━━━━━━━━━━━━━━━━━━━
+🔖 *Voucher No:* ${adv.voucherNumber || adv.id}
+👤 *Employee:* ${adv.staffName}
+📅 *Date:* ${formatDate(adv.date)}
+💳 *Payment Mode:* ${adv.paymentMode}
+💰 *ADVANCE AMOUNT:* *${formatCurrency(adv.amount)}*
+📌 *Recovery Month:* ${adv.deductedInMonth || 'Upcoming Payroll'}
+${adv.reason ? `📝 *Reason:* ${adv.reason}\n` : ''}━━━━━━━━━━━━━━━━━━━━━━━━━━
+_Adrino ERP Payroll Management_`;
+
+    setSharePayload({
+      title: `Advance Receipt - ${adv.staffName}`,
+      subtitle: `${adv.voucherNumber || 'VOUCHER'} • ${formatCurrency(adv.amount)}`,
+      category: 'RECEIPT',
+      referenceNo: adv.voucherNumber || adv.id,
+      amount: adv.amount,
+      partyName: adv.staffName,
+      partyPhone: staffMember?.phone || '9825012345',
+      date: formatDate(adv.date),
+      formattedText,
+      onPrint: () => window.print(),
+    });
+    setIsShareModalOpen(true);
+  };
 
   // Summary Metrics
   const metrics = useMemo(() => {
@@ -159,7 +192,7 @@ export const AdvanceLedgerView: React.FC<Props> = ({
             </div>
             <p className="text-[11px] text-slate-500 mt-0.5">{metrics.totalCount} cash / UPI loan vouchers</p>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
+          <div className="w-10 h-10 rounded-xl bg-orange-50 text-orange-500 flex items-center justify-center font-bold">
             <CreditCard className="w-5 h-5" />
           </div>
         </div>
@@ -207,7 +240,7 @@ export const AdvanceLedgerView: React.FC<Props> = ({
               placeholder="Search by staff name, voucher #, reason..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-blue-500"
+              className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-orange-500"
             />
           </div>
 
@@ -296,17 +329,6 @@ export const AdvanceLedgerView: React.FC<Props> = ({
               const isRecovered = adv.isDeducted || adv.status === 'RECOVERED';
               const staffName = adv.staffName || staffMember?.name || 'Staff Member';
 
-              const whatsappUrl = createWhatsAppAdvanceReceiptLink(
-                staffMember?.phone || '9825012345',
-                staffName,
-                adv.voucherNumber || adv.id,
-                adv.amount,
-                adv.date,
-                adv.paymentMode || 'Cash',
-                staffMember?.pendingAdvanceDeduction || 0,
-                settings.companyName
-              );
-
               return (
                 <div
                   key={adv.id}
@@ -368,20 +390,16 @@ export const AdvanceLedgerView: React.FC<Props> = ({
                     </div>
 
                     <div className="flex items-center gap-1.5">
-                      <a
-                        href={whatsappUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title="Send WhatsApp Receipt Voucher"
-                        className="p-1.5 rounded-lg text-emerald-700 bg-emerald-50 border border-emerald-200"
+                      <button
+                        onClick={() => handleShareAdvance(adv)}
+                        title="Share Advance Receipt"
+                        className="p-1.5 rounded-lg text-indigo-700 bg-indigo-50 border border-indigo-200"
                       >
                         <Share2 className="w-3.5 h-3.5" />
-                      </a>
+                      </button>
                       <button
                         onClick={() => {
-                          if (window.confirm(`Delete advance voucher #${adv.voucherNumber || adv.id}?`)) {
-                            onDeleteAdvance(adv.id);
-                          }
+                          setDeleteAdvanceTarget(adv);
                         }}
                         title="Delete Voucher"
                         className="p-1.5 rounded-lg text-rose-600 bg-rose-50 border border-rose-200"
@@ -425,17 +443,6 @@ export const AdvanceLedgerView: React.FC<Props> = ({
                   const staffMember = staff.find((s) => s.id === adv.staffId);
                   const isRecovered = adv.isDeducted || adv.status === 'RECOVERED';
                   const staffName = adv.staffName || staffMember?.name || 'Staff Member';
-
-                  const whatsappUrl = createWhatsAppAdvanceReceiptLink(
-                    staffMember?.phone || '9825012345',
-                    staffName,
-                    adv.voucherNumber || adv.id,
-                    adv.amount,
-                    adv.date,
-                    adv.paymentMode || 'Cash',
-                    staffMember?.pendingAdvanceDeduction || 0,
-                    settings.companyName
-                  );
 
                   return (
                     <tr key={adv.id} className="hover:bg-slate-50/80 transition">
@@ -494,21 +501,17 @@ export const AdvanceLedgerView: React.FC<Props> = ({
                       </td>
                       <td className="py-3.5 px-4 text-center whitespace-nowrap">
                         <div className="flex items-center justify-center gap-2">
-                          <a
-                            href={whatsappUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            title="Send WhatsApp Receipt Voucher"
-                            className="p-1.5 rounded-lg text-emerald-600 hover:bg-emerald-50 transition border border-emerald-200"
+                          <button
+                            onClick={() => handleShareAdvance(adv)}
+                            title="Share Advance Receipt"
+                            className="p-1.5 rounded-lg text-indigo-600 hover:bg-indigo-50 transition border border-indigo-200"
                           >
                             <Share2 className="w-3.5 h-3.5" />
-                          </a>
+                          </button>
 
                           <button
                             onClick={() => {
-                              if (window.confirm(`Delete advance voucher #${adv.voucherNumber || adv.id}?`)) {
-                                onDeleteAdvance(adv.id);
-                              }
+                              setDeleteAdvanceTarget(adv);
                             }}
                             title="Delete Voucher"
                             className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 transition border border-rose-200"
@@ -525,6 +528,28 @@ export const AdvanceLedgerView: React.FC<Props> = ({
           </table>
         </div>
       </div>
+
+      <UniversalShareModal
+        isOpen={isShareModalOpen}
+        onClose={() => setIsShareModalOpen(false)}
+        payload={sharePayload}
+      />
+
+      <ConfirmDeleteModal
+        isOpen={!!deleteAdvanceTarget}
+        title={lang === 'gu' ? 'એડવાન્સ વાઉચર કાઢી નાખો' : lang === 'hi' ? 'अग्रिम वाउचर हटाएं' : 'Delete Salary Advance Voucher'}
+        itemName={deleteAdvanceTarget ? `${deleteAdvanceTarget.voucherNumber || deleteAdvanceTarget.id} • ${formatCurrency(deleteAdvanceTarget.amount, '₹', lang)} (${deleteAdvanceTarget.staffName})` : ''}
+        isPinLocked={settings.isPinLocked}
+        masterPin={settings.masterPin}
+        lang={lang}
+        onConfirm={() => {
+          if (deleteAdvanceTarget) {
+            onDeleteAdvance(deleteAdvanceTarget.id);
+            setDeleteAdvanceTarget(null);
+          }
+        }}
+        onClose={() => setDeleteAdvanceTarget(null)}
+      />
     </div>
   );
 };

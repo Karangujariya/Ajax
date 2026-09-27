@@ -64,8 +64,8 @@ export const AdvanceDisburseModal: React.FC<Props> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 overflow-y-auto">
-      <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl my-auto">
+    <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-slate-900/60 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto">
+      <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl my-2 sm:my-auto">
         <div className="flex items-center justify-between px-6 py-4 bg-slate-900 text-white border-b border-slate-800">
           <div className="flex items-center gap-2">
             <CreditCard className="w-5 h-5 text-amber-400" />
@@ -92,7 +92,7 @@ export const AdvanceDisburseModal: React.FC<Props> = ({
             <select
               value={selectedStaffId}
               onChange={(e) => setSelectedStaffId(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 font-semibold focus:outline-none focus:border-blue-500"
+              className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 font-semibold focus:outline-none focus:border-orange-500"
             >
               {staff.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -140,7 +140,7 @@ export const AdvanceDisburseModal: React.FC<Props> = ({
                   required
                   value={amount}
                   onChange={(e) => setAmount(parseFloat(e.target.value) || 0)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono font-bold text-slate-900 focus:outline-none focus:border-blue-500"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono font-bold text-slate-900 focus:outline-none focus:border-orange-500"
                 />
               </div>
             </div>
@@ -154,7 +154,7 @@ export const AdvanceDisburseModal: React.FC<Props> = ({
                 required
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-medium text-slate-900 focus:outline-none focus:border-blue-500"
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-medium text-slate-900 focus:outline-none focus:border-orange-500"
               />
             </div>
           </div>
@@ -168,7 +168,7 @@ export const AdvanceDisburseModal: React.FC<Props> = ({
               <select
                 value={paymentMode}
                 onChange={(e) => setPaymentMode(e.target.value as any)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-orange-500"
               >
                 <option value="Cash">Cash (Site Petty Cash)</option>
                 <option value="UPI">UPI Transfer (GPay / PhonePe)</option>
@@ -186,7 +186,7 @@ export const AdvanceDisburseModal: React.FC<Props> = ({
                 placeholder="e.g. UPI/98124/CASH-01"
                 value={referenceNo}
                 onChange={(e) => setReferenceNo(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-500"
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-orange-500"
               />
             </div>
           </div>
@@ -211,7 +211,7 @@ export const AdvanceDisburseModal: React.FC<Props> = ({
                   onClick={() => setReasonCategory(cat)}
                   className={`px-2.5 py-1.5 rounded-lg text-xs font-medium text-left transition border ${
                     reasonCategory === cat
-                      ? 'bg-blue-50 border-blue-400 text-blue-800 font-bold'
+                      ? 'bg-orange-50 border-blue-400 text-orange-800 font-bold'
                       : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                   }`}
                 >
@@ -224,7 +224,7 @@ export const AdvanceDisburseModal: React.FC<Props> = ({
               placeholder="Additional details / explanation (optional)"
               value={customReason}
               onChange={(e) => setCustomReason(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+              className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-orange-500"
             />
           </div>
 
@@ -238,20 +238,20 @@ export const AdvanceDisburseModal: React.FC<Props> = ({
               placeholder="e.g. Sanctioned by Project Manager Mr. Mehta"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+              className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-orange-500"
             />
           </div>
 
           {/* Projection Info */}
           {selectedStaff && (
-            <div className="p-3 bg-blue-50/60 rounded-xl border border-blue-200 text-xs text-blue-900 space-y-1">
+            <div className="p-3 bg-orange-50/60 rounded-xl border border-orange-200 text-xs text-orange-900 space-y-1">
               <div className="flex justify-between font-semibold">
                 <span>New Outstanding Balance after disbursement:</span>
                 <span className="font-mono font-bold text-rose-700">
                   {formatCurrency((selectedStaff.pendingAdvanceDeduction || 0) + Number(amount))}
                 </span>
               </div>
-              <p className="text-[11px] text-blue-700">
+              <p className="text-[11px] text-orange-600">
                 This transaction will automatically be recorded in the <strong>Advance Payment Ledger</strong> and posted as an <strong>Expense Voucher</strong> in the master ERP Ledger.
               </p>
             </div>
