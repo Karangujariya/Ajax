@@ -19,7 +19,9 @@ import {
   CompanySettings,
   EmiPaymentRecord,
   AssetCategoryBudget,
-  PartnerMaintenanceExpense
+  PartnerMaintenanceExpense,
+  PartnerSettlementPayment,
+  PartnershipLedgerEntry
 } from './types/erp';
 import { initialERPData } from './data/mockInitialData';
 import { SplashAnimation } from './components/SplashAnimation';
@@ -32,12 +34,10 @@ import { DashboardOverview } from './components/DashboardOverview';
 import { MasterLedger } from './components/MasterLedger';
 import { LoginPage } from './components/LoginPage';
 import { FleetAssets } from './components/FleetAssets';
-import { MaintenanceParts } from './components/MaintenanceParts';
 import { ClientContracts } from './components/ClientContracts';
 import { PayrollStaff } from './components/PayrollStaff';
 import { LoansPartnerEquity } from './components/LoansPartnerEquity';
 import { EMILedger } from './components/EMILedger';
-import { ProjectBudgeting } from './components/ProjectBudgeting';
 import { DocumentVault } from './components/DocumentVault';
 import { MachineQrModal } from './components/MachineQrModal';
 import { PaymentReceiptModal } from './components/PaymentReceiptModal';
@@ -72,17 +72,6 @@ function sanitizeERPData(raw: any): ERPState {
     },
     machines: Array.isArray(raw.machines) ? raw.machines : initialERPData.machines,
     hmrLogs: Array.isArray(raw.hmrLogs) ? raw.hmrLogs : (initialERPData.hmrLogs || []),
-    spareParts: Array.isArray(raw.spareParts) ? raw.spareParts : initialERPData.spareParts,
-    maintenanceJobs: Array.isArray(raw.maintenanceJobs)
-      ? raw.maintenanceJobs
-      : Array.isArray(raw.jobCards)
-      ? raw.jobCards
-      : (initialERPData.jobCards || initialERPData.maintenanceJobs || []),
-    jobCards: Array.isArray(raw.jobCards)
-      ? raw.jobCards
-      : Array.isArray(raw.maintenanceJobs)
-      ? raw.maintenanceJobs
-      : (initialERPData.jobCards || initialERPData.maintenanceJobs || []),
     staff: Array.isArray(raw.staff) ? raw.staff : initialERPData.staff,
     payroll: Array.isArray(raw.payroll) ? raw.payroll : (initialERPData.payroll || []),
     advances: Array.isArray(raw.advances) ? raw.advances : (initialERPData.advances || []),
@@ -94,6 +83,9 @@ function sanitizeERPData(raw: any): ERPState {
     partnerMaintenanceExpenses: Array.isArray(raw.partnerMaintenanceExpenses)
       ? raw.partnerMaintenanceExpenses
       : (initialERPData.partnerMaintenanceExpenses || []),
+    partnershipLedger: Array.isArray(raw.partnershipLedger)
+      ? raw.partnershipLedger
+      : (initialERPData.partnershipLedger || []),
     ledger: Array.isArray(raw.ledger) ? raw.ledger : initialERPData.ledger,
   };
 }
@@ -114,52 +106,71 @@ export const App: React.FC = () => {
   const [isSyncing, setIsSyncing] = useState(false);
   const isInitialMount = useRef(true);
 
-  // Firestore Live Sync
+  // Firestore Live Real-time Auto-Sync Listener
   useEffect(() => {
     const docRef = doc(db, 'erp', 'master_v1');
-    const unsubscribe = onSnapshot(docRef, (snapshot) => {
-      setIsSyncing(true);
-      if (snapshot.exists()) {
-        const remoteData = snapshot.data() as ERPState;
-        // Ignore the snapshot if it was triggered by our own local write
-        if (!snapshot.metadata.hasPendingWrites) {
-          setData(sanitizeERPData(remoteData));
-          try {
-            localStorage.setItem('argo_erp_master_v1', JSON.stringify(remoteData));
-          } catch (e) {}
+    const unsubscribe = onSnapshot(
+      docRef,
+      (snapshot) => {
+        if (snapshot.exists()) {
+          const remoteData = snapshot.data() as ERPState;
+          // Ignore snapshot if it was triggered by local pending write
+          if (!snapshot.metadata.hasPendingWrites) {
+            setData(sanitizeERPData(remoteData));
+            try {
+              localStorage.setItem('argo_erp_master_v1', JSON.stringify(remoteData));
+            } catch (e) {}
+          }
+        } else {
+          // Initialize remote database on first connect
+          const cleanInitial = JSON.parse(JSON.stringify(sanitizeERPData(initialERPData)));
+          setDoc(docRef, cleanInitial, { merge: true }).catch(console.error);
         }
-      } else {
-        const cleanInitial = JSON.parse(JSON.stringify(sanitizeERPData(initialERPData)));
-        setDoc(docRef, cleanInitial).catch(console.error);
+        setIsDataLoaded(true);
+        setIsSyncing(false);
+      },
+      (error) => {
+        console.warn('Firestore real-time sync listener error (running offline-capable):', error);
+        setIsDataLoaded(true);
+        setIsSyncing(false);
       }
-      setIsDataLoaded(true);
-      setTimeout(() => setIsSyncing(false), 500);
-    });
+    );
     return () => unsubscribe();
   }, []);
 
-  // Sync to local storage & Firestore when data changes
+  // Auto-synchronous: automatically syncs every state change to Firestore and localStorage
   useEffect(() => {
     if (isInitialMount.current) {
       isInitialMount.current = false;
       return;
     }
+
     try {
       localStorage.setItem('argo_erp_master_v1', JSON.stringify(data));
-      if (isDataLoaded) {
-        setIsSyncing(true);
-        // Push local changes to Firestore, stripping any undefined values via JSON parsing
-        const cleanData = JSON.parse(JSON.stringify(data));
-        setDoc(doc(db, 'erp', 'master_v1'), cleanData)
-          .catch(console.error)
-          .finally(() => {
-            setTimeout(() => setIsSyncing(false), 800);
-          });
-      }
     } catch (e) {
-      console.error('Error persisting state:', e);
+      console.error('Error persisting state to localStorage:', e);
     }
-  }, [data, isDataLoaded]);
+
+    setIsSyncing(true);
+    const syncTimeout = setTimeout(() => {
+      try {
+        const cleanData = JSON.parse(JSON.stringify(data));
+        setDoc(doc(db, 'erp', 'master_v1'), cleanData, { merge: true })
+          .then(() => {
+            setIsSyncing(false);
+          })
+          .catch((err) => {
+            console.error('Auto synchronous cloud sync error:', err);
+            setIsSyncing(false);
+          });
+      } catch (err) {
+        console.error('Auto sync serialization error:', err);
+        setIsSyncing(false);
+      }
+    }, 400);
+
+    return () => clearTimeout(syncTimeout);
+  }, [data]);
 
   // Automated Daily Cloud Backup
   useEffect(() => {
@@ -300,12 +311,6 @@ export const App: React.FC = () => {
       setActiveTab('fleet');
     } else if (actionKey === 'new_invoice' || actionKey === 'new_contract') {
       setActiveTab('contracts');
-    } else if (
-      actionKey === 'new_maintenance' ||
-      actionKey === 'new_job_card' ||
-      actionKey === 'new_spare_part'
-    ) {
-      setActiveTab('maintenance');
     } else if (actionKey === 'new_advance' || actionKey === 'new_staff') {
       setActiveTab('payroll');
     } else if (actionKey === 'vault') {
@@ -427,70 +432,6 @@ export const App: React.FC = () => {
     setData((prev) => ({
       ...prev,
       hmrLogs: prev.hmrLogs.filter((l) => l.id !== id),
-    }));
-  };
-
-  // Handlers for Maintenance & Spare Parts
-  const handleAddJobCard = (newJc: MaintenanceJobCard) => {
-    setData((prev) => {
-      const updatedJobs = [newJc, ...(prev.maintenanceJobs || [])];
-      let updatedLedger = prev.ledger;
-
-      if (newJc.totalCost && newJc.totalCost > 0) {
-        const targetMachine = prev.machines.find((m) => m.id === newJc.machineId);
-        const maintTx: LedgerTransaction = {
-          id: `tx-jc-${Date.now()}`,
-          serialRef: `JC-${Date.now().toString().slice(-4)}`,
-          date: newJc.date || new Date().toISOString().split('T')[0],
-          type: 'EXPENSE',
-          category: 'Machinery Maintenance & Spares',
-          partyName: newJc.garageName || newJc.technicianName || 'Garage / Workshop',
-          machineId: newJc.machineId,
-          amount: newJc.totalCost,
-          paymentMode: 'Bank Transfer (NEFT/RTGS)',
-          narration: `Job Card #${newJc.jobCardNumber}: ${newJc.serviceType} for ${targetMachine?.code || 'Machine'}. Issue: ${newJc.reportedIssue}`,
-          isVerified: true,
-        };
-        updatedLedger = [maintTx, ...prev.ledger];
-      }
-
-      return {
-        ...prev,
-        maintenanceJobs: updatedJobs,
-        ledger: updatedLedger,
-      };
-    });
-  };
-
-  const handleDeleteJobCard = (id: string) => {
-    setData((prev) => ({
-      ...prev,
-      maintenanceJobs: (prev.maintenanceJobs || []).filter((j) => j.id !== id),
-    }));
-  };
-
-  const handleAddSparePart = (newPart: SparePart) => {
-    setData((prev) => ({
-      ...prev,
-      spareParts: [newPart, ...prev.spareParts],
-    }));
-  };
-
-  const handleDeleteSparePart = (id: string) => {
-    setData((prev) => ({
-      ...prev,
-      spareParts: prev.spareParts.filter((sp) => sp.id !== id),
-    }));
-  };
-
-  const handleUpdateSpareStock = (partId: string, delta: number) => {
-    setData((prev) => ({
-      ...prev,
-      spareParts: prev.spareParts.map((sp) =>
-        sp.id === partId
-          ? { ...sp, stockQuantity: Math.max(0, sp.stockQuantity + delta) }
-          : sp
-      ),
     }));
   };
 
@@ -1433,6 +1374,7 @@ export const App: React.FC = () => {
     splitId: string,
     settlementData: {
       settledAmount: number;
+      paymentAmount?: number;
       settlementDate: string;
       paymentMethod: string;
       referenceNo?: string;
@@ -1444,8 +1386,33 @@ export const App: React.FC = () => {
     }
   ) => {
     setData((prev) => {
-      const targetExp = (prev.partnerMaintenanceExpenses || []).find(e => e.id === expenseId);
-      const targetSplit = (targetExp?.splits || []).find(s => s.id === splitId);
+      const targetExp = (prev.partnerMaintenanceExpenses || []).find((e) => e.id === expenseId);
+      const targetSplit = (targetExp?.splits || []).find((s) => s.id === splitId);
+      const prevSettled = targetSplit?.settledAmount || 0;
+      const incrementalPayment =
+        settlementData.paymentAmount && settlementData.paymentAmount > 0
+          ? settlementData.paymentAmount
+          : Math.max(0, settlementData.settledAmount - prevSettled) || settlementData.settledAmount;
+
+      const newSettlementLog: PartnerSettlementPayment = {
+        id: `settle-pay-${Date.now()}`,
+        expenseId,
+        splitId,
+        date: settlementData.settlementDate,
+        amount: incrementalPayment,
+        paidByPartnerId: targetSplit?.partnerId || targetExp?.dueFromPartnerId || '',
+        paidByPartnerName: targetSplit?.partnerName || targetExp?.dueFromPartnerName || 'Partner B',
+        receivedByPartnerId: targetExp?.fundedByPartnerId || '',
+        receivedByPartnerName: targetExp?.fundedByPartnerName || 'Partner A',
+        paymentMethod: (settlementData.paymentMethod as any) || 'UPI',
+        referenceNo: settlementData.referenceNo,
+        receiptUrl: settlementData.receiptUrl,
+        receiptName: settlementData.receiptName,
+        receiptType: settlementData.receiptType,
+        receiptSize: settlementData.receiptSize,
+        notes: settlementData.notes,
+        createdAt: new Date().toISOString(),
+      };
 
       const updatedExpenses = (prev.partnerMaintenanceExpenses || []).map((exp) => {
         if (exp.id !== expenseId) return exp;
@@ -1477,29 +1444,35 @@ export const App: React.FC = () => {
         if (totalSettled >= exp.grandTotal && exp.grandTotal > 0) overallStatus = 'SETTLED';
         else if (totalSettled > 0) overallStatus = 'PARTIAL';
 
+        const otherSplit = updatedSplits.find((s) => s.partnerId !== exp.fundedByPartnerId);
+        const amountOwed = otherSplit ? Math.max(0, otherSplit.allocatedAmount - otherSplit.settledAmount) : 0;
+        const existingHistory = exp.settlementHistory || [];
+
         return {
           ...exp,
           splits: updatedSplits,
           totalSettledAmount: totalSettled,
           remainingPendingAmount: remaining,
           overallSettlementStatus: overallStatus,
+          amountOwed,
+          settlementHistory: [newSettlementLog, ...existingHistory],
         };
       });
 
-      // Record a Ledger Transaction for the settlement (Inflow/Contribution)
+      // Record a Ledger Transaction for the settlement payment (Inflow/Contribution)
       const settlementTx: LedgerTransaction = {
         id: `tx-psettle-${splitId}-${Date.now()}`,
         serialRef: `SETTLE-${targetExp?.voucherNumber || '00'}`,
         date: settlementData.settlementDate,
         type: 'INCOME',
-        category: 'Partner Dividend', // Reusing partner category
-        partyName: targetSplit?.partnerName || 'Partner',
+        category: 'Partner Dividend',
+        partyName: `${targetSplit?.partnerName || 'Partner B'} → ${targetExp?.fundedByPartnerName || 'Partner A'}`,
         partyType: 'partner',
         partyId: targetSplit?.partnerId,
-        amount: settlementData.settledAmount,
+        amount: incrementalPayment,
         paymentMode: (settlementData.paymentMethod as any) || 'UPI',
         referenceNo: settlementData.referenceNo,
-        narration: `Partner Split Settlement for Maintenance ${targetExp?.voucherNumber}: ${targetExp?.description}. Payment Ref: ${settlementData.referenceNo}`,
+        narration: `Partner Settlement: ${targetSplit?.partnerName || 'Partner B'} paid ${targetExp?.fundedByPartnerName || 'Partner A'} for ${targetExp?.voucherNumber || ''} (${targetExp?.description || ''}). Ref: ${settlementData.referenceNo || 'Direct'}`,
         isVerified: true,
         voucherUrl: settlementData.receiptUrl,
         voucherName: settlementData.receiptName,
@@ -1513,6 +1486,13 @@ export const App: React.FC = () => {
         ledger: [settlementTx, ...prev.ledger],
       };
     });
+  };
+
+  const handleSavePartnershipLedger = (entries: PartnershipLedgerEntry[]) => {
+    setData((prev) => ({
+      ...prev,
+      partnershipLedger: entries,
+    }));
   };
 
   // Company Settings & Security Update
@@ -1559,9 +1539,6 @@ export const App: React.FC = () => {
         settings: prev.settings,
         machines: [],
         hmrLogs: [],
-        spareParts: [],
-        maintenanceJobs: [],
-        jobCards: [],
         staff: [],
         payroll: [],
         advances: [],
@@ -1569,8 +1546,7 @@ export const App: React.FC = () => {
         invoices: [],
         loans: [],
         partners: [],
-        ledger: [],
-        budgets: []
+        ledger: []
       }));
     }
   };
@@ -1617,11 +1593,6 @@ export const App: React.FC = () => {
       category: t(lang, customMaint),
       items: [
         {
-          id: 'maintenance',
-          label: getTranslation(lang, 'maintenance'),
-          icon: Wrench,
-        },
-        {
           id: 'payroll',
           label: getTranslation(lang, 'payroll'),
           icon: Users,
@@ -1632,18 +1603,8 @@ export const App: React.FC = () => {
       category: t(lang, customFin),
       items: [
         {
-          id: 'budgeting',
-          label: getTranslation(lang, 'budgeting'),
-          icon: Target,
-        },
-        {
-          id: 'emi_ledger',
-          label: getTranslation(lang, 'emiLedger'),
-          icon: CreditCard,
-        },
-        {
           id: 'loans_equity',
-          label: getTranslation(lang, 'loansAndEquity'),
+          label: lang === 'gu' ? 'લોન, EMI અને ભાગીદારી' : lang === 'hi' ? 'लोन, EMI व साझेदारी' : 'Loans, EMI & Partner Hub',
           icon: Landmark,
         },
       ],
@@ -1739,8 +1700,6 @@ export const App: React.FC = () => {
               loans={data.loans}
               partners={data.partners}
               hmrLogs={data.hmrLogs}
-              maintenanceJobs={data.maintenanceJobs || []}
-              spareParts={data.spareParts}
               lang={lang}
               onAddTransaction={handleAddTransaction}
               onUpdateTransaction={handleUpdateTransaction}
@@ -1782,22 +1741,7 @@ export const App: React.FC = () => {
                   ledger: prev.ledger.map((l) => (l.id === updated.id ? updated : l)),
                 }));
               }}
-            />
-          )}
-
-          {activeTab === 'maintenance' && (
-            <MaintenanceParts
-              jobCards={data.maintenanceJobs || []}
-              spareParts={data.spareParts}
-              machines={data.machines}
-              lang={lang}
-              settings={data.settings}
-              onAddJobCard={handleAddJobCard}
-              onDeleteJobCard={handleDeleteJobCard}
-              onAddSparePart={handleAddSparePart}
-              onDeleteSparePart={handleDeleteSparePart}
-              onUpdateSpareStock={handleUpdateSpareStock}
-              pendingAction={pendingAction}
+              onDeleteTransaction={handleDeleteTransaction}
             />
           )}
 
@@ -1848,36 +1792,9 @@ export const App: React.FC = () => {
             />
           )}
 
-          {activeTab === 'budgeting' && (
-            <ProjectBudgeting
-              ledger={data.ledger}
-              budgets={data.budgets || []}
-              settings={data.settings}
-              lang={lang}
-              onUpdateBudgets={handleUpdateBudgets}
-            />
-          )}
-
-          {activeTab === 'emi_ledger' && (
-            <EMILedger
-              loans={data.loans}
-              emiHistory={data.emiHistory || []}
-              machines={data.machines}
-              settings={data.settings}
-              lang={lang}
-              onAddLoan={handleAddLoan}
-              onUpdateLoan={handleUpdateLoan}
-              onDeleteLoan={handleDeleteLoan}
-              onRecordEmiPayment={handleRecordEmiPayment}
-              onUpdateEmiPayment={handleUpdateEmiPayment}
-              onApproveEmiPayment={handleApproveEmiPayment}
-              onDeleteEmiPayment={handleDeleteEmiPayment}
-              onViewReceipt={(tx) => setSelectedVoucherForReceipt(tx)}
-            />
-          )}
-
-          {activeTab === 'loans_equity' && (
+          {(activeTab === 'loans_equity' || activeTab === 'emi_ledger') && (
             <LoansPartnerEquity
+              initialSubTab={activeTab === 'emi_ledger' ? 'loans_emi' : undefined}
               loans={data.loans}
               partners={data.partners}
               machines={data.machines}
@@ -1888,31 +1805,12 @@ export const App: React.FC = () => {
               onDeleteLoan={handleDeleteLoan}
               onAddPartner={handleAddPartner}
               onDeletePartner={handleDeletePartner}
-              onRecordEmiPayment={(loanId, payment) => {
-                if (payment) {
-                  handleRecordEmiPayment(payment, loanId);
-                } else {
-                  // Fallback: create draft payment for loan
-                  const target = data.loans.find(l => l.id === loanId);
-                  if (target) {
-                    const fallbackDraft: EmiPaymentRecord = {
-                      id: `emi-draft-${Date.now()}`,
-                      voucherNumber: `EMI-DRAFT-${Date.now().toString().slice(-4)}`,
-                      loanId: target.id,
-                      machineId: target.machineId,
-                      machineCode: target.machineCode,
-                      financerName: target.financerName || target.financierBank,
-                      loanAccountNo: target.loanAccountNo,
-                      paymentDate: new Date().toISOString().split('T')[0],
-                      amount: target.monthlyEmiAmount || 0,
-                      paymentMode: 'Auto-Debit (ECS/NACH)',
-                      status: 'DRAFT',
-                      remarks: `Draft EMI payment for ${target.machineCode}.`,
-                    };
-                    handleRecordEmiPayment(fallbackDraft, loanId);
-                  }
-                }
-              }}
+              onRecordEmiPayment={handleRecordEmiPayment}
+              onUpdateEmiPayment={handleUpdateEmiPayment}
+              onApproveEmiPayment={handleApproveEmiPayment}
+              onDeleteEmiPayment={handleDeleteEmiPayment}
+              onViewReceipt={(tx) => setSelectedVoucherForReceipt(tx)}
+              emiHistory={data.emiHistory || []}
               onRecordPartnerDraw={handleRecordPartnerDraw}
               partnerMaintenanceExpenses={data.partnerMaintenanceExpenses || []}
               settings={data.settings}
@@ -1920,6 +1818,8 @@ export const App: React.FC = () => {
               onUpdatePartnerMaintenanceExpense={handleUpdatePartnerMaintenanceExpense}
               onDeletePartnerMaintenanceExpense={handleDeletePartnerMaintenanceExpense}
               onSettlePartnerSplit={handleSettlePartnerSplit}
+              partnershipLedger={data.partnershipLedger || []}
+              onSavePartnershipLedger={handleSavePartnershipLedger}
             />
           )}
 

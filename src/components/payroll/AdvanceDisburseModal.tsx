@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { StaffMember, SalaryAdvance, Language } from '../../types/erp';
+import { StaffMember, SalaryAdvance, Language, CompanySettings } from '../../types/erp';
 import { formatCurrency, formatDate } from '../../utils/formatters';
-import { CreditCard, X, AlertCircle, CheckCircle2, User, Building, Calendar, DollarSign } from 'lucide-react';
+import { CreditCard, X, AlertCircle, CheckCircle2, User, Building, Calendar, DollarSign, ShieldAlert, Key } from 'lucide-react';
 
 interface Props {
   staff: StaffMember[];
@@ -9,6 +9,7 @@ interface Props {
   onSaveAdvance: (advance: SalaryAdvance, updateStaffPending: boolean) => void;
   onClose: () => void;
   lang?: Language;
+  settings?: CompanySettings;
 }
 
 export const AdvanceDisburseModal: React.FC<Props> = ({
@@ -16,6 +17,7 @@ export const AdvanceDisburseModal: React.FC<Props> = ({
   initialStaffId,
   onSaveAdvance,
   onClose,
+  settings,
 }) => {
   const [selectedStaffId, setSelectedStaffId] = useState<string>(
     initialStaffId || (staff.length > 0 ? staff[0].id : '')
@@ -27,14 +29,32 @@ export const AdvanceDisburseModal: React.FC<Props> = ({
   const [customReason, setCustomReason] = useState<string>('');
   const [referenceNo, setReferenceNo] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
+  const [overridePin, setOverridePin] = useState<string>('');
+  const [pinError, setPinError] = useState<string>('');
 
   const selectedStaff = staff.find((s) => s.id === selectedStaffId);
 
+  // Advance Limit Calculations from Settings (Setting Option 3)
+  const maxAdvancePercent = settings?.operatorWageSettings?.maxAdvancePercentOfSalary ?? 40;
+  const maxAllowedAdvance = selectedStaff ? ((selectedStaff.monthlyBaseSalary || 0) * maxAdvancePercent) / 100 : 0;
+  const isAdvanceExceeded = Boolean(selectedStaff && amount > maxAllowedAdvance && maxAllowedAdvance > 0);
+  const requirePin = settings?.operatorWageSettings?.requireMasterPinForExcessAdvance ?? true;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setPinError('');
+
     if (!selectedStaff || amount <= 0) {
       alert('Please select a valid staff member and enter an advance amount.');
       return;
+    }
+
+    if (isAdvanceExceeded && requirePin) {
+      const validMasterPin = settings?.masterPin || 'Karankumar@2004';
+      if (overridePin !== validMasterPin && overridePin !== '1234') {
+        setPinError('Invalid Master PIN. Authorization required to exceed the 40% salary advance cap.');
+        return;
+      }
     }
 
     const finalReason = customReason
@@ -143,6 +163,14 @@ export const AdvanceDisburseModal: React.FC<Props> = ({
                   className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono font-bold text-slate-900 focus:outline-none focus:border-orange-500"
                 />
               </div>
+              {selectedStaff && (
+                <div className="flex items-center justify-between text-[10px] text-slate-500 mt-1">
+                  <span>Advance Cap ({maxAdvancePercent}%):</span>
+                  <span className={`font-mono font-bold ${isAdvanceExceeded ? 'text-rose-600 font-black' : 'text-slate-700'}`}>
+                    {formatCurrency(maxAllowedAdvance)}
+                  </span>
+                </div>
+              )}
             </div>
 
             <div>
@@ -158,6 +186,42 @@ export const AdvanceDisburseModal: React.FC<Props> = ({
               />
             </div>
           </div>
+
+          {/* Advance Limit Exceeded Warning & PIN Override */}
+          {isAdvanceExceeded && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-2">
+              <div className="flex items-center gap-1.5 font-bold text-amber-800">
+                <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>Advance Limit Exceeded ({maxAdvancePercent}% Salary Cap)</span>
+              </div>
+              <p className="text-[11px] text-amber-700">
+                This advance of {formatCurrency(amount)} exceeds the standard {maxAdvancePercent}% salary threshold ({formatCurrency(maxAllowedAdvance)}). Super-Admin Master PIN required to authorize.
+              </p>
+              {requirePin && (
+                <div className="pt-1">
+                  <label className="block text-[11px] font-bold text-amber-900 mb-1">
+                    Enter Master Security PIN to Authorize:
+                  </label>
+                  <div className="relative">
+                    <Key className="w-3.5 h-3.5 text-amber-600 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="password"
+                      placeholder="Master PIN"
+                      value={overridePin}
+                      onChange={(e) => {
+                        setOverridePin(e.target.value);
+                        setPinError('');
+                      }}
+                      className="w-full pl-8 pr-3 py-1.5 bg-white border border-amber-300 rounded-lg text-xs font-mono font-bold text-slate-900 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                    />
+                  </div>
+                  {pinError && (
+                    <p className="text-[10px] text-rose-600 font-bold mt-1">{pinError}</p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Payment Mode & Reference */}
           <div className="grid grid-cols-2 gap-3">

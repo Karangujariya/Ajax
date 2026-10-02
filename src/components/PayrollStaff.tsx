@@ -833,6 +833,8 @@ export const PayrollStaff: React.FC<Props> = ({
           initialStaffId={selectedStaffIdForAdvance}
           onSaveAdvance={handleSaveAdvanceFromModal}
           onClose={() => setIsAdvanceModalOpen(false)}
+          settings={settings}
+          lang={lang}
         />
       )}
 

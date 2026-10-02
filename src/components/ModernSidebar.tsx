@@ -64,7 +64,7 @@ export const ModernSidebar: React.FC<ModernSidebarProps> = ({
   const navItems = [
     {
       id: 'overview',
-      label: getTranslation(lang, 'overview') || 'Dashboard',
+      label: settings.customAliases?.dashboard || getTranslation(lang, 'overview') || 'Dashboard',
       icon: LayoutGrid,
     },
     {
@@ -74,47 +74,32 @@ export const ModernSidebar: React.FC<ModernSidebarProps> = ({
     },
     {
       id: 'ledger',
-      label: getTranslation(lang, 'ledger') || 'Master Ledger',
+      label: settings.customAliases?.ledger || getTranslation(lang, 'ledger') || 'Master Ledger',
       icon: BookOpen,
     },
     {
       id: 'contracts',
-      label: getTranslation(lang, 'contracts') || 'Rental Contracts',
+      label: settings.customAliases?.contracts || getTranslation(lang, 'contracts') || 'Rental Contracts',
       icon: Building,
     },
     {
       id: 'vault',
-      label: getTranslation(lang, 'vault') || 'Document Vault',
+      label: settings.customAliases?.vault || getTranslation(lang, 'vault') || 'Document Vault',
       icon: FolderOpen,
     },
     {
-      id: 'maintenance',
-      label: getTranslation(lang, 'maintenance') || 'Maintenance & Spares',
-      icon: Wrench,
-    },
-    {
       id: 'payroll',
-      label: getTranslation(lang, 'payroll') || 'Staff & Payroll',
+      label: settings.customAliases?.payroll || getTranslation(lang, 'payroll') || 'Staff & Payroll',
       icon: Users,
     },
     {
-      id: 'budgeting',
-      label: getTranslation(lang, 'budgeting') || 'Project Budgeting',
-      icon: Target,
-    },
-    {
-      id: 'emi_ledger',
-      label: getTranslation(lang, 'emiLedger') || 'EMI & Loan Schedule',
-      icon: CreditCard,
-    },
-    {
       id: 'loans_equity',
-      label: getTranslation(lang, 'loansAndEquity') || 'Partners & Equity',
+      label: settings.customAliases?.loansAndEquity || (lang === 'gu' ? 'લોન, EMI અને ભાગીદારી' : lang === 'hi' ? 'लोન, EMI व साझेदारी' : 'Loans, EMI & Partner Hub'),
       icon: Landmark,
     },
   ];
 
-  const activeIndex = navItems.findIndex((item) => item.id === activeTab);
+  const activeIndex = navItems.findIndex((item) => item.id === activeTab || (activeTab === 'emi_ledger' && item.id === 'loans_equity'));
   const hasActiveItem = activeIndex !== -1;
 
   return (

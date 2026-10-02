@@ -450,6 +450,26 @@ export interface PartnerPaymentSplit {
   notes?: string;
 }
 
+export interface PartnerSettlementPayment {
+  id: string;
+  expenseId: string;
+  splitId?: string;
+  date: string;
+  amount: number;
+  paidByPartnerId: string;
+  paidByPartnerName: string;
+  receivedByPartnerId: string;
+  receivedByPartnerName: string;
+  paymentMethod: 'UPI' | 'Bank Transfer (NEFT/RTGS)' | 'Cash' | 'Cheque' | string;
+  referenceNo?: string; // UTR or Ref
+  receiptUrl?: string;
+  receiptName?: string;
+  receiptType?: string;
+  receiptSize?: number;
+  notes?: string;
+  createdAt: string;
+}
+
 export interface PartnerMaintenanceExpense {
   id: string;
   voucherNumber: string; // e.g. PMX-2026-001 or "01"
@@ -487,6 +507,9 @@ export interface PartnerMaintenanceExpense {
   dueFromPartnerId?: string;
   dueFromPartnerName?: string;
   amountOwed?: number;
+
+  // Complete Settlement Payment Audit History (Partner B repayments to Partner A)
+  settlementHistory?: PartnerSettlementPayment[];
 
   // Vendor payment & Workshop receipt
   vendorPaymentMethod?: 'UPI' | 'Cash' | 'Bank Transfer (NEFT/RTGS)' | 'Cheque' | string;
@@ -573,9 +596,12 @@ export interface CustomAliases {
   ledger?: string;
   contracts?: string;
   payroll?: string;
+  vault?: string;
   loans?: string;
   equity?: string;
   emiLedger?: string;
+  loansAndEquity?: string;
+  partnershipLedger?: string;
   maintenanceCategories?: Record<string, string>;
   financeCategories?: Record<string, string>;
   equipmentTypes?: Record<string, string>;
@@ -620,6 +646,65 @@ export interface TaxSlab {
   isPercentage: boolean;
 }
 
+export interface WhatsAppAutomationSettings {
+  enabled: boolean;
+  dailyHisaabTime: string; // e.g. "20:00"
+  dailyHisaabEnabled: boolean;
+  emiAlertDaysBefore: number; // e.g. 3
+  emiAlertEnabled: boolean;
+  minEmiBankBuffer: number; // e.g. 50000
+  docExpiryAlertEnabled: boolean;
+  docExpiryDaysWarning: number; // e.g. 15
+  karanPhone: string;
+  jayeshPhone: string;
+  webhookUrl?: string;
+  apiKey?: string;
+}
+
+export interface CloudSnapshotRecord {
+  id: string;
+  timestamp: string;
+  formattedDate: string;
+  sizeBytes: number;
+  entryCounts: {
+    machines: number;
+    ledger: number;
+    contracts: number;
+    payroll: number;
+    partnershipLedger: number;
+    loans: number;
+  };
+  storagePath?: string;
+  status: 'verified' | 'restoring' | 'archived';
+  dataPayload?: any; // serialized ERP state
+}
+
+export interface PartnerDividendRules {
+  minOperatingFloat: number; // e.g. 100000
+  depreciationReservePercent: number; // e.g. 10%
+  reserveThresholdEnabled: boolean;
+  emergencyRepairBuffer: number; // e.g. 50000
+}
+
+export interface OperatorWageSettings {
+  dailyFoodBatta: number; // e.g. 250 (ખોરાકી ભથ્થું ₹/દિવસ)
+  otHourlyRateMultiplier: number; // e.g. 1.5 (ઓવરટાઇમ ગુણક 1.0x, 1.25x, 1.5x)
+  maxAdvancePercentOfSalary: number; // e.g. 40 (મહત્તમ એડવાન્સ મર્યાદા % e.g. 40%)
+  requireMasterPinForExcessAdvance: boolean; // e.g. true (લિમિટથી વધુ એડવાન્સ માટે માસ્ટર પિન)
+  autoCalculateBattaFromAttendance: boolean; // e.g. true
+}
+
+export interface TaxInvoiceSettings {
+  defaultGstRate: number; // e.g. 18 (18% for Wet Lease SAC 9973 or 12% for Dry Lease)
+  defaultSacCode: string; // e.g. "997312" (Leasing or rental services of machinery)
+  rentalServiceType: 'WET_LEASE' | 'DRY_LEASE'; // Wet Lease (with operator & fuel) vs Dry Lease
+  defaultTdsRate: number; // e.g. 2 (2% Sec 194C Company, 1% Sec 194C Individual, 10% Sec 194-I Plant & Machinery)
+  tdsSection: '194C_COMPANY' | '194C_INDIVIDUAL' | '194I_MACHINERY';
+  enableAutoRoundOff: boolean; // e.g. true (Auto-round invoice net to nearest ₹1)
+  defaultPaymentGraceDays: number; // e.g. 15 days credit term
+  rcmApplicableDefault: boolean; // Reverse Charge Mechanism toggle
+}
+
 export interface CompanySettings {
   companyName: string;
   tagline: string;
@@ -648,6 +733,11 @@ export interface CompanySettings {
   firebaseBackupEnabled?: boolean;
   lastBackupDate?: string;
   taxSlabs?: TaxSlab[];
+  whatsappAutomation?: WhatsAppAutomationSettings;
+  cloudSnapshots?: CloudSnapshotRecord[];
+  dividendRules?: PartnerDividendRules;
+  operatorWageSettings?: OperatorWageSettings;
+  taxInvoiceSettings?: TaxInvoiceSettings;
 }
 
 export interface AssetCategoryBudget {
@@ -655,13 +745,25 @@ export interface AssetCategoryBudget {
   monthlyLimit: number;
 }
 
+export interface PartnershipLedgerEntry {
+  id: string;
+  type: 'Expense' | 'Settlement';
+  date: string;
+  description?: string;
+  amount: number;
+  payee?: 'Karan' | 'Jayeshbhai' | string;
+  payer?: 'Karan' | 'Jayeshbhai' | string;
+  receiver?: 'Karan' | 'Jayeshbhai' | string;
+  paymentMethod: 'UPI' | 'Cash' | 'Bank Transfer' | string;
+  receipt?: string | null;
+  receiptType?: string | null;
+  remarks?: string;
+}
+
 export interface ERPState {
   settings: CompanySettings;
   machines: MachineAsset[];
   hmrLogs: HMRFuelLog[];
-  spareParts: SparePart[];
-  maintenanceJobs?: MaintenanceJobCard[];
-  jobCards?: MaintenanceJobCard[];
   fuelPurchases?: FuelBulkPurchase[];
   dispenseLogs?: BowserDispenseLog[];
   staff: StaffMember[];
@@ -674,6 +776,6 @@ export interface ERPState {
   emiHistory?: EmiPaymentRecord[];
   partners: PartnerEquity[];
   partnerMaintenanceExpenses?: PartnerMaintenanceExpense[];
+  partnershipLedger?: PartnershipLedgerEntry[];
   ledger: LedgerTransaction[];
-  budgets?: AssetCategoryBudget[];
 }

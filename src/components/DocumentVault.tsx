@@ -21,7 +21,9 @@ import {
   FileCheck2,
   Download,
   Building2,
-  ShieldCheck
+  ShieldCheck,
+  Trash2,
+  AlertTriangle
 } from 'lucide-react';
 
 interface Props {
@@ -29,9 +31,10 @@ interface Props {
   settings: CompanySettings;
   lang?: Language;
   onUpdateTransaction: (tx: LedgerTransaction) => void;
+  onDeleteTransaction?: (id: string) => void;
 }
 
-export const DocumentVault: React.FC<Props> = ({ ledger, settings, lang, onUpdateTransaction }) => {
+export const DocumentVault: React.FC<Props> = ({ ledger, settings, lang, onUpdateTransaction, onDeleteTransaction }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<'ALL' | 'IMAGE' | 'PDF'>('ALL');
   const [viewMode, setViewMode] = useState<'GRID' | 'PRINT_REPORT'>('GRID');
@@ -49,6 +52,12 @@ export const DocumentVault: React.FC<Props> = ({ ledger, settings, lang, onUpdat
 
   // Preview Modal
   const [previewVoucher, setPreviewVoucher] = useState<LedgerTransaction | null>(null);
+
+  // Delete Target & Mode
+  const [deleteTarget, setDeleteTarget] = useState<LedgerTransaction | null>(null);
+  const [deleteMode, setDeleteMode] = useState<'ATTACHMENT_ONLY' | 'ENTIRE_RECORD'>('ATTACHMENT_ONLY');
+  const [pinInput, setPinInput] = useState('');
+  const [pinError, setPinError] = useState(false);
 
   // Filter ledger items that have attachments
   const vaultItems = useMemo(() => {
@@ -125,6 +134,39 @@ export const DocumentVault: React.FC<Props> = ({ ledger, settings, lang, onUpdat
 
   const handlePrint = () => {
     window.print();
+  };
+
+  const executeDelete = () => {
+    if (!deleteTarget) return;
+
+    if (settings.isPinLocked) {
+      const effectivePin = settings.masterPin || '1234';
+      if (pinInput !== effectivePin) {
+        setPinError(true);
+        return;
+      }
+    }
+
+    if (deleteMode === 'ENTIRE_RECORD' && onDeleteTransaction) {
+      onDeleteTransaction(deleteTarget.id);
+    } else {
+      onUpdateTransaction({
+        ...deleteTarget,
+        voucherUrl: undefined,
+        voucherName: undefined,
+        voucherType: undefined,
+        voucherSize: undefined,
+      });
+    }
+
+    if (previewVoucher?.id === deleteTarget.id) {
+      setPreviewVoucher(null);
+    }
+
+    setDeleteTarget(null);
+    setDeleteMode('ATTACHMENT_ONLY');
+    setPinInput('');
+    setPinError(false);
   };
 
   function isPdf(type?: string, name?: string) {
@@ -290,6 +332,22 @@ export const DocumentVault: React.FC<Props> = ({ ledger, settings, lang, onUpdat
                         />
                       )}
                       
+                      {/* Top Action Overlay Badges */}
+                      <div className="absolute top-3 left-3 flex items-center gap-1.5 z-10">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeleteTarget(tx);
+                            setDeleteMode('ATTACHMENT_ONLY');
+                          }}
+                          className="p-1.5 rounded-xl bg-white/90 hover:bg-rose-600 hover:text-white dark:bg-slate-900/90 text-rose-500 dark:text-rose-400 backdrop-blur-sm transition-all shadow-md active:scale-95"
+                          title="Delete Document"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
                       {/* Badge overlays */}
                       <div className="absolute top-3 right-3">
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold tracking-wider uppercase shadow-sm ${
@@ -318,9 +376,31 @@ export const DocumentVault: React.FC<Props> = ({ ledger, settings, lang, onUpdat
                           {isDocPdf ? <FileText className="w-3 h-3 text-rose-500" /> : <ImageIcon className="w-3 h-3 text-indigo-500" />}
                           <span className="truncate">{tx.voucherName || 'Attachment'}</span>
                         </div>
-                        <span className="p-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400">
-                          <Eye className="w-3.5 h-3.5" />
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPreviewVoucher(tx);
+                            }}
+                            className="p-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition"
+                            title="View Document"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeleteTarget(tx);
+                              setDeleteMode('ATTACHMENT_ONLY');
+                            }}
+                            className="p-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 transition"
+                            title="Delete Document"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -429,6 +509,7 @@ export const DocumentVault: React.FC<Props> = ({ ledger, settings, lang, onUpdat
                   <th className="p-2 border border-black text-left">Attached Document</th>
                   <th className="p-2 border border-black text-center w-16">Type</th>
                   <th className="p-2 border border-black text-right w-24">Amount</th>
+                  <th className="p-2 border border-black text-center w-16 print:hidden">Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -448,6 +529,19 @@ export const DocumentVault: React.FC<Props> = ({ ledger, settings, lang, onUpdat
                       </td>
                       <td className="p-2 border border-black text-right font-mono font-bold">
                         {tx.type === 'INCOME' ? '+' : '-'}{formatCurrency(tx.amount)}
+                      </td>
+                      <td className="p-2 border border-black text-center print:hidden">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeleteTarget(tx);
+                            setDeleteMode('ATTACHMENT_ONLY');
+                          }}
+                          className="p-1 rounded text-rose-600 hover:text-rose-800 hover:bg-rose-50 transition"
+                          title="Delete Document"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 mx-auto" />
+                        </button>
                       </td>
                     </tr>
                   );
@@ -627,6 +721,20 @@ export const DocumentVault: React.FC<Props> = ({ ledger, settings, lang, onUpdat
                   <ExternalLink className="w-4 h-4" />
                 </a>
                 <button
+                  type="button"
+                  onClick={() => {
+                    const target = previewVoucher;
+                    setPreviewVoucher(null);
+                    setDeleteTarget(target);
+                    setDeleteMode('ATTACHMENT_ONLY');
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900/40 rounded-lg text-xs font-bold transition shadow-sm active:scale-95"
+                  title="Delete this document"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete</span>
+                </button>
+                <button
                   onClick={() => setPreviewVoucher(null)}
                   className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-200 dark:hover:bg-slate-800 rounded-full transition ml-1"
                 >
@@ -674,6 +782,151 @@ export const DocumentVault: React.FC<Props> = ({ ledger, settings, lang, onUpdat
                 <span className="text-slate-600 dark:text-slate-400 ml-2 print:text-black">{previewVoucher.narration}</span>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 overflow-y-auto">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-in zoom-in-95 duration-200">
+            <div className="bg-rose-600 text-white px-6 py-4 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Trash2 className="w-5 h-5" />
+                <h3 className="text-sm font-black uppercase tracking-wider">
+                  {lang === 'gu' ? 'દસ્તાવેજ કાઢી નાખો' : 'Delete Document'}
+                </h3>
+              </div>
+              <button
+                onClick={() => setDeleteTarget(null)}
+                className="text-white/80 hover:text-white p-1 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <div className="bg-slate-50 dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 text-xs space-y-1.5">
+                <div className="flex items-center gap-1.5 text-slate-500 font-mono text-[11px]">
+                  <Calendar className="w-3 h-3" />
+                  <span>{formatDate(deleteTarget.date)}</span>
+                  <span>•</span>
+                  <span>{deleteTarget.serialRef}</span>
+                </div>
+                <p className="font-bold text-slate-900 dark:text-white text-sm">
+                  {deleteTarget.voucherName || 'Attachment Document'}
+                </p>
+                <div className="flex justify-between items-center text-slate-600 dark:text-slate-400 text-xs pt-1 border-t border-slate-200 dark:border-slate-700">
+                  <span>{deleteTarget.partyName || deleteTarget.category}</span>
+                  <span className="font-mono font-bold text-slate-900 dark:text-white">
+                    {formatCurrency(deleteTarget.amount)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Deletion Scope Radio Options */}
+              <div className="space-y-2 pt-1 text-xs">
+                <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider block">
+                  Select Deletion Scope
+                </label>
+                <div
+                  onClick={() => setDeleteMode('ATTACHMENT_ONLY')}
+                  className={`p-3 rounded-xl border cursor-pointer transition flex items-start gap-2.5 ${
+                    deleteMode === 'ATTACHMENT_ONLY'
+                      ? 'border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 hover:bg-slate-50'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    checked={deleteMode === 'ATTACHMENT_ONLY'}
+                    onChange={() => setDeleteMode('ATTACHMENT_ONLY')}
+                    className="mt-0.5 text-indigo-600"
+                  />
+                  <div>
+                    <p className="font-bold text-slate-900 dark:text-white">
+                      {lang === 'gu' ? 'માત્ર દસ્તાવેજ ફાઇલ હટાવો' : 'Remove Document File from Vault'}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {lang === 'gu'
+                        ? 'દસ્તાવેજ વૉલ્ટમાંથી હટી જશે, પરંતુ નાણાકીય લેજર રેકોર્ડ સુરક્ષિત રહેશે.'
+                        : 'Removes the document attachment from vault, but keeps the financial ledger entry intact.'}
+                    </p>
+                  </div>
+                </div>
+
+                {onDeleteTransaction && (
+                  <div
+                    onClick={() => setDeleteMode('ENTIRE_RECORD')}
+                    className={`p-3 rounded-xl border cursor-pointer transition flex items-start gap-2.5 ${
+                      deleteMode === 'ENTIRE_RECORD'
+                        ? 'border-rose-500 bg-rose-50/50 dark:bg-rose-950/30'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 hover:bg-slate-50'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      checked={deleteMode === 'ENTIRE_RECORD'}
+                      onChange={() => setDeleteMode('ENTIRE_RECORD')}
+                      className="mt-0.5 text-rose-600"
+                    />
+                    <div>
+                      <p className="font-bold text-rose-600 dark:text-rose-400">
+                        {lang === 'gu' ? 'આખો લેજર રેકોર્ડ અને દસ્તાવેજ કાઢી નાખો' : 'Delete Entire Ledger Record & Document'}
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        {lang === 'gu'
+                          ? 'કાયમ માટે નાણાકીય વ્યવહાર અને દસ્તાવેજ બંને કાઢી નાખશે.'
+                          : 'Permanently deletes both the financial transaction and the attached document.'}
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Master PIN Protection if isPinLocked */}
+              {settings.isPinLocked && (
+                <div className="space-y-1 pt-2">
+                  <label className="text-[10px] font-black uppercase text-slate-500">
+                    Master PIN Required
+                  </label>
+                  <input
+                    type="password"
+                    maxLength={6}
+                    value={pinInput}
+                    onChange={(e) => {
+                      setPinInput(e.target.value);
+                      setPinError(false);
+                    }}
+                    placeholder="Enter Master PIN"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-center text-sm font-mono tracking-widest"
+                  />
+                  {pinError && (
+                    <p className="text-[10px] text-rose-500 font-bold">Incorrect PIN. Try again.</p>
+                  )}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget(null)}
+                  className="px-4 py-2 text-xs font-bold text-slate-500 hover:text-slate-800 rounded-xl"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={executeDelete}
+                  className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-black uppercase tracking-wider rounded-xl transition shadow-md shadow-rose-950/20 active:scale-95 flex items-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>
+                    {deleteMode === 'ENTIRE_RECORD' ? 'Delete Record & Document' : 'Delete Document'}
+                  </span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

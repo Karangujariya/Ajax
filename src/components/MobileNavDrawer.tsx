@@ -4,13 +4,11 @@ import {
   LayoutDashboard,
   BookOpen,
   Truck,
-  Wrench,
   Building,
   Users,
   Landmark,
   ShieldCheck,
   CreditCard,
-  Target,
   FolderOpen,
   Download,
   Upload,
@@ -93,7 +91,6 @@ export const MobileNavDrawer: React.FC<Props> = ({
       items: [
         { id: 'overview', label: lang === 'gu' ? 'મુખ્ય કમાન્ડ સેન્ટર' : lang === 'hi' ? 'कमांड सेंटर' : 'Command Center', icon: LayoutDashboard, badge: lang === 'gu' ? 'લાઈવ' : lang === 'hi' ? 'लाइव' : 'Live' },
         { id: 'fleet', label: lang === 'gu' ? 'મશીનરી કાફલો અને HMR' : lang === 'hi' ? 'फ्लीट मशीनरी व HMR' : 'Fleet Assets & HMR', icon: Truck, count: machinesCount },
-        { id: 'maintenance', label: lang === 'gu' ? 'રિપેરિંગ અને સ્પેરપાર્ટ્સ' : lang === 'hi' ? 'रखरखाव व स्पेयर पार्ट्स' : 'Maintenance & Spares', icon: Wrench },
       ],
     },
     {
@@ -111,11 +108,13 @@ export const MobileNavDrawer: React.FC<Props> = ({
       ],
     },
     {
-      category: lang === 'gu' ? 'મૂડી અને લોન વ્યવસ્થાપન' : lang === 'hi' ? 'पूंजी व ऋण प्रबंधन' : 'Capital & Finance Management',
+      category: lang === 'gu' ? 'મૂડી, લોન અને ભાગીદારી' : lang === 'hi' ? 'पूंजी, ऋण व साझेदारी' : 'Capital, Finance & Partners',
       items: [
-        { id: 'budgeting', label: lang === 'gu' ? 'પ્રોજેક્ટ બજેટિંગ' : lang === 'hi' ? 'परियोजना बजटिंग' : 'Project Budgeting', icon: Target },
-        { id: 'emi_ledger', label: lang === 'gu' ? 'મશીનરી EMI ખાતાવહી' : lang === 'hi' ? 'मशीनरी EMI बही' : 'Machinery EMI Ledger', icon: CreditCard },
-        { id: 'loans_equity', label: lang === 'gu' ? 'લોન અને પાર્ટનર મૂડી' : lang === 'hi' ? 'ऋण व पार्टनर पूंजी' : 'Loans & Partner Equity', icon: Landmark },
+        { 
+          id: 'loans_equity', 
+          label: lang === 'gu' ? 'લોન, EMI અને ભાગીદારી ખાતાવહી' : lang === 'hi' ? 'ऋण, EMI व पार्टनर बही' : 'Loans, EMI & Partner Hub', 
+          icon: Landmark 
+        },
       ],
     },
   ];

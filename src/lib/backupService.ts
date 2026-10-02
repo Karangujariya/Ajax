@@ -10,25 +10,40 @@ export async function performCloudBackup(state: ERPState): Promise<string> {
   const dateStr = new Date().toISOString();
   const backupDocId = `backup-${dateStr.replace(/[:.]/g, '-')}`;
 
+  const entryCounts = {
+    machines: state.machines?.length || 0,
+    ledger: state.ledger?.length || 0,
+    contracts: state.contracts?.length || 0,
+    payroll: state.payroll?.length || 0,
+    partnershipLedger: state.partnershipLedger?.length || 0,
+    loans: state.loans?.length || 0,
+  };
+
+  const serialized = JSON.stringify(state);
+  const sizeBytes = new Blob([serialized]).size;
+
   // 1. Primary Cloud Backup: Save directly to Firestore database
   try {
     const backupRef = doc(db, 'cloud_backups', backupDocId);
-    const cleanState = JSON.parse(JSON.stringify(state));
+    const cleanState = JSON.parse(serialized);
     await setDoc(backupRef, {
       createdAt: dateStr,
       backupDocId,
+      sizeBytes,
+      entryCounts,
       data: cleanState,
     });
 
-    // Cleanup older Firestore backups
+    // Cleanup older Firestore backups (retain rolling 30 days)
     try {
       const backupsCol = collection(db, 'cloud_backups');
       const snap = await getDocs(backupsCol);
       const docs = snap.docs.map((d) => ({ id: d.id, createdAt: d.data()?.createdAt || '' }));
       docs.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
-      if (docs.length > MAX_BACKUPS) {
-        const toDelete = docs.slice(MAX_BACKUPS);
+      const RETENTION_LIMIT = 30;
+      if (docs.length > RETENTION_LIMIT) {
+        const toDelete = docs.slice(RETENTION_LIMIT);
         await Promise.all(toDelete.map((d) => deleteDoc(doc(db, 'cloud_backups', d.id))));
       }
     } catch (cleanupErr) {
@@ -44,6 +59,8 @@ export async function performCloudBackup(state: ERPState): Promise<string> {
       'argo_erp_backup_snapshot',
       JSON.stringify({
         createdAt: dateStr,
+        sizeBytes,
+        entryCounts,
         state,
       })
     );
@@ -78,10 +95,81 @@ export async function performCloudBackup(state: ERPState): Promise<string> {
 
     await Promise.race([storagePromise, timeoutPromise]);
   } catch (storageErr) {
-    // Non-blocking fallback since Firestore cloud backup already succeeded
     console.log('Firebase Storage bypass active (Firestore Cloud Backup used):', storageErr);
   }
 
   return dateStr;
+}
+
+export interface CloudSnapshotSummary {
+  id: string;
+  createdAt: string;
+  sizeBytes: number;
+  entryCounts: {
+    machines: number;
+    ledger: number;
+    contracts: number;
+    payroll: number;
+    partnershipLedger: number;
+    loans: number;
+  };
+  data?: ERPState;
+}
+
+export async function fetchCloudSnapshotsList(): Promise<CloudSnapshotSummary[]> {
+  const snapshots: CloudSnapshotSummary[] = [];
+
+  try {
+    const backupsCol = collection(db, 'cloud_backups');
+    const snap = await getDocs(backupsCol);
+    snap.forEach((d) => {
+      const val = d.data();
+      snapshots.push({
+        id: d.id,
+        createdAt: val.createdAt || new Date().toISOString(),
+        sizeBytes: val.sizeBytes || 45000,
+        entryCounts: val.entryCounts || {
+          machines: 0,
+          ledger: 0,
+          contracts: 0,
+          payroll: 0,
+          partnershipLedger: 0,
+          loans: 0,
+        },
+        data: val.data,
+      });
+    });
+    snapshots.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  } catch (e) {
+    console.warn('Failed to fetch firestore snapshots, falling back to local snapshot:', e);
+  }
+
+  // Also include localStorage fallback snapshot if firestore is empty
+  if (snapshots.length === 0) {
+    try {
+      const local = localStorage.getItem('argo_erp_backup_snapshot');
+      if (local) {
+        const parsed = JSON.parse(local);
+        snapshots.push({
+          id: 'local-snapshot-latest',
+          createdAt: parsed.createdAt || new Date().toISOString(),
+          sizeBytes: parsed.sizeBytes || 42000,
+          entryCounts: parsed.entryCounts || {
+            machines: parsed.state?.machines?.length || 0,
+            ledger: parsed.state?.ledger?.length || 0,
+            contracts: parsed.state?.contracts?.length || 0,
+            payroll: parsed.state?.payroll?.length || 0,
+            partnershipLedger: parsed.state?.partnershipLedger?.length || 0,
+            loans: parsed.state?.loans?.length || 0,
+          },
+          data: parsed.state,
+        });
+      }
+    } catch (lsErr) {
+      console.warn('Local snapshot read error:', lsErr);
+    }
+  }
+
+  return snapshots;
 }
 

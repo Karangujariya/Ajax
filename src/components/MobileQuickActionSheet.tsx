@@ -6,7 +6,6 @@ import {
   FileText,
   Users,
   FolderOpen,
-  Wrench,
   Building,
   Fuel,
   Sparkles,
@@ -89,14 +88,6 @@ export const MobileQuickActionSheet: React.FC<Props> = ({
       icon: Building,
       color: 'bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-800',
       badge: lang === 'gu' ? 'કરાર' : lang === 'hi' ? 'अनुबंध' : 'Contract',
-    },
-    {
-      id: 'new_maintenance',
-      title: lang === 'gu' ? 'મેન્ટેનન્સ જોબ કાર્ડ' : lang === 'hi' ? 'रखरखाव जॉब कार्ड' : 'Maintenance Job Card',
-      description: lang === 'gu' ? '૨૫૦ કલાક સર્વિસ, ઓઇલ બદલી, બ્રેકડાઉન અને સ્પેરપાર્ટ્સ' : lang === 'hi' ? '250 घंटे सर्विस, ऑयल चेंज व मरम्मत कार्य' : '250hr service, oil change, breakdown repairs & parts',
-      icon: Wrench,
-      color: 'bg-teal-50 dark:bg-teal-950/40 text-teal-600 dark:text-teal-400 border-teal-200 dark:border-teal-800',
-      badge: lang === 'gu' ? 'વર્કશોપ' : lang === 'hi' ? 'वर्कशॉप' : 'Workshop',
     },
     {
       id: 'new_advance',

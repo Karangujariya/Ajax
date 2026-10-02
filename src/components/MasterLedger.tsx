@@ -25,8 +25,8 @@ import {
   BookOpen,
   Truck,
   Building,
+  Store,
   Fuel,
-  Wrench,
   Users,
   Landmark,
   Wallet,
@@ -76,8 +76,6 @@ interface Props {
   loans?: AssetLoan[];
   partners?: PartnerEquity[];
   hmrLogs?: HMRFuelLog[];
-  maintenanceJobs?: MaintenanceJobCard[];
-  spareParts?: SparePart[];
   lang: Language;
   onAddTransaction: (tx: LedgerTransaction) => void;
   onUpdateTransaction?: (tx: LedgerTransaction) => void;
@@ -98,8 +96,6 @@ export const MasterLedger: React.FC<Props> = ({
   loans = [],
   partners = [],
   hmrLogs = [],
-  maintenanceJobs = [],
-  spareParts = [],
   lang,
   onAddTransaction,
   onUpdateTransaction,
@@ -163,14 +159,14 @@ export const MasterLedger: React.FC<Props> = ({
   const [activeDatePreset, setActiveDatePreset] = useState<string>('ALL');
   const datePickerRef = useRef<HTMLDivElement>(null);
 
-  // Category group filter type & matcher (Supports EMI, Maintenance, Salary, Rent, Transportation, Fuel, Partners)
+  // Category group filter type & matcher (Supports EMI, Salary, Rent, Transportation, Fuel, Partners)
   const [categoryGroup, setCategoryGroup] = useState<
-    'ALL' | 'EMI' | 'MAINTENANCE' | 'SALARY' | 'RENT' | 'TRANSPORTATION' | 'FUEL' | 'PARTNER'
+    'ALL' | 'EMI' | 'SALARY' | 'RENT' | 'TRANSPORTATION' | 'FUEL' | 'PARTNER'
   >('ALL');
 
   const matchesCategoryGroupFilter = (
     category: string | undefined,
-    group: 'ALL' | 'EMI' | 'MAINTENANCE' | 'SALARY' | 'RENT' | 'TRANSPORTATION' | 'FUEL' | 'PARTNER'
+    group: 'ALL' | 'EMI' | 'SALARY' | 'RENT' | 'TRANSPORTATION' | 'FUEL' | 'PARTNER'
   ): boolean => {
     if (group === 'ALL') return true;
     if (!category) return false;
@@ -178,8 +174,6 @@ export const MasterLedger: React.FC<Props> = ({
     switch (group) {
       case 'EMI':
         return c.includes('emi') || c.includes('loan');
-      case 'MAINTENANCE':
-        return c.includes('maintenance') || c.includes('repair') || c.includes('spare') || c.includes('overhaul');
       case 'SALARY':
         return c.includes('wage') || c.includes('salary') || c.includes('staff') || c.includes('driver') || c.includes('operator');
       case 'RENT':
@@ -237,10 +231,9 @@ export const MasterLedger: React.FC<Props> = ({
 
   // Group metrics for fast category tabs
   const categoryGroupMetrics = useMemo(() => {
-    const groups: Array<'ALL' | 'EMI' | 'MAINTENANCE' | 'SALARY' | 'RENT' | 'TRANSPORTATION' | 'FUEL' | 'PARTNER'> = [
+    const groups: Array<'ALL' | 'EMI' | 'SALARY' | 'RENT' | 'TRANSPORTATION' | 'FUEL' | 'PARTNER'> = [
       'ALL',
       'EMI',
-      'MAINTENANCE',
       'SALARY',
       'RENT',
       'TRANSPORTATION',
@@ -546,10 +539,6 @@ export const MasterLedger: React.FC<Props> = ({
         if (tx.partyName) set.add(tx.partyName);
       }
     });
-    maintenanceJobs.forEach((jc) => {
-      if (jc.garageName) set.add(jc.garageName);
-      if (jc.technicianName) set.add(jc.technicianName);
-    });
     // Add default common vendors if empty
     set.add('Bharat Petroleum Highway Depot');
     set.add('Indian Oil Corporation Ltd');
@@ -557,7 +546,7 @@ export const MasterLedger: React.FC<Props> = ({
     set.add('Patel Heavy Machine Works');
     set.add('Gabriel Hydraulics & Hose');
     return Array.from(set);
-  }, [ledger, maintenanceJobs]);
+  }, [ledger]);
 
   // Unique clients
   const uniqueClients = useMemo(() => {
@@ -910,7 +899,7 @@ export const MasterLedger: React.FC<Props> = ({
     { id: 'MACHINES', label: 'Machine P&L', icon: Truck, desc: 'Revenue, Fuel, Maintenance & ROI' },
     { id: 'CLIENTS', label: 'Client Statements', icon: Building, desc: 'Debtor Invoices & Receipts' },
     { id: 'FUEL', label: 'Fuel & Bowser', icon: Fuel, desc: 'Diesel Procurement & Dispensing' },
-    { id: 'VENDORS', label: 'Vendor Suppliers', icon: Wrench, desc: 'Spares, Garages & Parts Bunk' },
+    { id: 'VENDORS', label: 'Vendor Suppliers', icon: Store, desc: 'Suppliers, Contractors & Services' },
     { id: 'STAFF', label: 'Staff & Wages', icon: Users, desc: 'Salaries, Advances & Food Allowances' },
     { id: 'LOANS', label: 'Bank Loans & EMIs', icon: Landmark, desc: 'Financier Amortization & Repayments' },
     { id: 'PARTNERS', label: 'Partner Accounts', icon: Scale, desc: 'Capital, Profit Shares & Draws' },
@@ -1205,14 +1194,6 @@ _Adrino ERP Master Accounting Cashbook_`;
         </span>
       );
     }
-    if (c.includes('maintenance') || c.includes('repair') || c.includes('spare') || c.includes('overhaul')) {
-      return (
-        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 px-2 py-0.5 rounded-lg border border-amber-200 dark:border-amber-800 shrink-0">
-          <Wrench className="w-3 h-3 text-amber-600 dark:text-amber-400" />
-          <span>{category}</span>
-        </span>
-      );
-    }
     if (c.includes('wage') || c.includes('salary') || c.includes('staff') || c.includes('driver') || c.includes('operator')) {
       return (
         <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded-lg border border-emerald-200 dark:border-emerald-800 shrink-0">
@@ -1365,7 +1346,6 @@ _Adrino ERP Master Accounting Cashbook_`;
           {[
             { id: 'ALL', label: 'All Transactions', icon: BookOpen, count: categoryGroupMetrics.ALL.count },
             { id: 'EMI', label: 'EMI & Loans', icon: Landmark, count: categoryGroupMetrics.EMI.count },
-            { id: 'MAINTENANCE', label: 'Maintenance & Spares', icon: Wrench, count: categoryGroupMetrics.MAINTENANCE.count },
             { id: 'SALARY', label: 'Salary & Driver Wages', icon: Users, count: categoryGroupMetrics.SALARY.count },
             { id: 'RENT', label: 'Rental & Yard Hire', icon: Building, count: categoryGroupMetrics.RENT.count },
             { id: 'TRANSPORTATION', label: 'Transportation & Freight', icon: Truck, count: categoryGroupMetrics.TRANSPORTATION.count },

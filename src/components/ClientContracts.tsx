@@ -443,12 +443,14 @@ _Thank you for your business!_`;
 
     const mach = machines.find((m) => m.id === invoiceForm.machineId);
     const sub = Number(invoiceForm.amount) || 0;
-    const gstHalfRate = (invoiceForm.gstRate || 18) / 2 / 100;
+    const effectiveGstRate = invoiceForm.gstRate || settings?.taxInvoiceSettings?.defaultGstRate || 18;
+    const gstHalfRate = effectiveGstRate / 2 / 100;
     const cgst = sub * gstHalfRate;
     const sgst = sub * gstHalfRate;
     const total = sub + cgst + sgst;
     const advance = Number(invoiceForm.advanceAdjusted) || 0;
-    const net = Math.max(0, total - advance);
+    const rawNet = Math.max(0, total - advance);
+    const net = settings?.taxInvoiceSettings?.enableAutoRoundOff !== false ? Math.round(rawNet) : rawNet;
 
     const upiPayString = `upi://pay?pa=${settings.upiId || 'payment@upi'}&pn=${encodeURIComponent(
       settings.companyName || 'Adrino Constructions'
@@ -471,7 +473,7 @@ _Thank you for your business!_`;
         {
           id: `item-${Date.now()}`,
           description: invoiceForm.description || 'Machinery Hire Charges',
-          sacCode: '997312',
+          sacCode: settings?.taxInvoiceSettings?.defaultSacCode || '997312',
           quantity: Number(invoiceForm.quantity) || 1,
           unit: invoiceForm.unit || 'Month',
           unitRate: Number(invoiceForm.unitRate) || sub,
@@ -526,7 +528,7 @@ _Thank you for your business!_`;
         {
           id: `item-${Date.now()}`,
           description: `Machinery Hire Charges - ${cnt.billingType === 'MONTHLY_FIXED' ? 'Monthly Deployment' : 'Hourly Operation'}`,
-          sacCode: '997312',
+          sacCode: settings?.taxInvoiceSettings?.defaultSacCode || '997312',
           quantity: 1,
           unit: 'Month',
           unitRate: sub,
@@ -588,7 +590,7 @@ _Thank you for your business!_`;
           {
             id: `item-${Date.now()}-${idx}`,
             description: `Machinery Hire Charges - ${cnt.billingType === 'MONTHLY_FIXED' ? 'Monthly Deployment' : 'Hourly Operation'}`,
-            sacCode: '997312',
+            sacCode: settings?.taxInvoiceSettings?.defaultSacCode || '997312',
             quantity: 1,
             unit: 'Month',
             unitRate: sub,

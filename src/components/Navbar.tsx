@@ -68,9 +68,8 @@ export const Navbar: React.FC<Props> = ({
       case 'budgeting':
         return currentLang === 'gu' ? 'પ્રોજેક્ટ બજેટિંગ' : currentLang === 'hi' ? 'परियोजना बजट' : 'Project Budgeting';
       case 'emi_ledger':
-        return currentLang === 'gu' ? 'મશીનરી EMI' : currentLang === 'hi' ? 'मशीनरी EMI' : 'Machinery EMI';
       case 'loans_equity':
-        return currentLang === 'gu' ? 'લોન અને મૂડી' : currentLang === 'hi' ? 'ऋण व पार्टनर' : 'Loans & Equity';
+        return currentLang === 'gu' ? 'લોન, EMI અને ભાગીદારી' : currentLang === 'hi' ? 'लोन, EMI व साझेदारी' : 'Loans, EMI & Partner Hub';
       case 'settings':
         return currentLang === 'gu' ? 'કંપની સેટિંગ્સ' : currentLang === 'hi' ? 'कंपनी सेटिंग्स' : 'Enterprise Settings';
       default:

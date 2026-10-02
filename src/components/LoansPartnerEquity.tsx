@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   AssetLoan,
   PartnerEquity,
@@ -7,6 +7,8 @@ import {
   EmiPaymentRecord,
   PartnerMaintenanceExpense,
   CompanySettings,
+  PartnershipLedgerEntry,
+  LedgerTransaction,
 } from '../types/erp';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import {
@@ -30,10 +32,14 @@ import {
   Paperclip,
   Percent,
   Wrench,
+  Wallet,
+  AlertTriangle,
 } from 'lucide-react';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { VoucherUploadZone } from './VoucherUploadZone';
 import { PartnerMaintenanceSplitManager } from './PartnerMaintenanceSplitManager';
+import { PartnershipLedgerView } from './PartnershipLedgerView';
+import { EMILedger } from './EMILedger';
 
 interface Props {
   loans: AssetLoan[];
@@ -46,7 +52,7 @@ interface Props {
   onDeleteLoan?: (loanId: string) => void;
   onAddPartner: (partner: PartnerEquity) => void;
   onDeletePartner?: (partnerId: string) => void;
-  onRecordEmiPayment: (loanId: string, payment?: EmiPaymentRecord) => void;
+  onRecordEmiPayment: (payment: EmiPaymentRecord, loanId: string) => void;
   onRecordPartnerDraw: (partnerId: string, amount: number) => void;
 
   // Partner Maintenance & Split-Payment Tracking
@@ -70,6 +76,18 @@ interface Props {
       notes?: string;
     }
   ) => void;
+
+  // 50/50 Partnership Ledger Module
+  partnershipLedger?: PartnershipLedgerEntry[];
+  onSavePartnershipLedger?: (entries: PartnershipLedgerEntry[]) => void;
+
+  // Machinery EMI Ledger Integration
+  emiHistory?: EmiPaymentRecord[];
+  onUpdateEmiPayment?: (payment: EmiPaymentRecord) => void;
+  onApproveEmiPayment?: (paymentId: string) => void;
+  onDeleteEmiPayment?: (paymentId: string) => void;
+  onViewReceipt?: (tx: LedgerTransaction) => void;
+  initialSubTab?: 'partnership_ledger' | 'loans_emi' | 'equity';
 }
 
 export const LoansPartnerEquity: React.FC<Props> = ({
@@ -91,8 +109,24 @@ export const LoansPartnerEquity: React.FC<Props> = ({
   onUpdatePartnerMaintenanceExpense,
   onDeletePartnerMaintenanceExpense,
   onSettlePartnerSplit,
+  partnershipLedger = [],
+  onSavePartnershipLedger,
+  emiHistory = [],
+  onUpdateEmiPayment,
+  onApproveEmiPayment,
+  onDeleteEmiPayment,
+  onViewReceipt,
+  initialSubTab,
 }) => {
-  const [activeTab, setActiveTab] = useState<'loans' | 'equity' | 'maintenance_splits'>('loans');
+  const [activeTab, setActiveTab] = useState<'partnership_ledger' | 'loans_emi' | 'equity'>(
+    initialSubTab || 'partnership_ledger'
+  );
+
+  useEffect(() => {
+    if (initialSubTab) {
+      setActiveTab(initialSubTab);
+    }
+  }, [initialSubTab]);
   const [isLoanModalOpen, setIsLoanModalOpen] = useState(false);
   const [editingLoan, setEditingLoan] = useState<AssetLoan | null>(null);
   const [isPartnerModalOpen, setIsPartnerModalOpen] = useState(false);
@@ -134,8 +168,8 @@ export const LoansPartnerEquity: React.FC<Props> = ({
     interestRatePercent: 8.5,
     tenureMonths: 48,
     monthlyEmiAmount: 64200,
-    paidEmisCount: 12,
-    nextEmiDueDate: '2026-09-05',
+    paidEmisCount: 0,
+    nextEmiDueDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
     status: 'active',
   });
 
@@ -339,7 +373,7 @@ export const LoansPartnerEquity: React.FC<Props> = ({
       voucherSize: repayForm.voucherSize,
     };
 
-    onRecordEmiPayment(repayLoanTarget.id, paymentRecord);
+    onRecordEmiPayment(paymentRecord, repayLoanTarget.id);
     setRepayLoanTarget(null);
   };
 
@@ -402,7 +436,7 @@ export const LoansPartnerEquity: React.FC<Props> = ({
               <p className="text-base font-bold font-mono text-amber-200">{formatCurrency(totalMonthlyEmi)}</p>
             </div>
             <div className="col-span-2 sm:col-span-1 flex items-center gap-2 justify-start sm:justify-end">
-              {activeTab === 'loans' ? (
+              {activeTab === 'loans_emi' ? (
                 <button
                   onClick={handleOpenAddLoan}
                   className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white/20 hover:bg-white/30 text-white text-xs font-bold transition active:scale-95 shadow-md backdrop-blur-sm"
@@ -428,15 +462,29 @@ export const LoansPartnerEquity: React.FC<Props> = ({
       <div className="flex flex-col md:flex-row items-center justify-between gap-3 bg-slate-900 dark:bg-black p-2 rounded-[2rem] border border-slate-800">
         <div className="flex items-center gap-2 w-full md:w-auto overflow-x-auto scrollbar-none">
           <button
-            onClick={() => setActiveTab('loans')}
+            onClick={() => setActiveTab('partnership_ledger')}
             className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl transition shrink-0 ${
-              activeTab === 'loans'
+              activeTab === 'partnership_ledger'
                 ? 'bg-orange-500 text-white shadow-md shadow-orange-500/20'
                 : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
             }`}
           >
-            <Landmark className="w-3.5 h-3.5" />
-            <span>Asset Loans ({loans.length})</span>
+            <Wallet className="w-3.5 h-3.5" />
+            <span>{settings?.customAliases?.partnershipLedger || '50/50 ભાગીદારી અને મેન્ટેનન્સ ખાતાવહી'} ({partnershipLedger.length})</span>
+            <span className="px-1.5 py-0.5 rounded-full text-[9px] bg-white/20 text-white uppercase font-black">
+              Priority
+            </span>
+          </button>
+          <button
+            onClick={() => setActiveTab('loans_emi')}
+            className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl transition shrink-0 ${
+              activeTab === 'loans_emi'
+                ? 'bg-orange-500 text-white shadow-md shadow-orange-500/20'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+            }`}
+          >
+            <CreditCard className="w-3.5 h-3.5" />
+            <span>{settings?.customAliases?.emiLedger || (lang === 'gu' ? 'મશીનરી લોન અને EMI લેજર' : 'Machinery Loans & EMI Ledger')} ({loans.length})</span>
           </button>
           <button
             onClick={() => setActiveTab('equity')}
@@ -447,31 +495,12 @@ export const LoansPartnerEquity: React.FC<Props> = ({
             }`}
           >
             <PieChart className="w-3.5 h-3.5" />
-            <span>Partner Equity & Dividends ({partners.length})</span>
-          </button>
-          <button
-            onClick={() => setActiveTab('maintenance_splits')}
-            className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl transition shrink-0 ${
-              activeTab === 'maintenance_splits'
-                ? 'bg-orange-500 text-white shadow-md shadow-orange-500/20'
-                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-            }`}
-          >
-            <Wrench className="w-3.5 h-3.5" />
-            <span>Shared Maintenance & Splits ({partnerMaintenanceExpenses.length})</span>
+            <span>{settings?.customAliases?.equity || (lang === 'gu' ? 'પાર્ટનર મૂડી અને ડિવિડન્ડ' : 'Partner Equity & Dividends')} ({partners.length})</span>
           </button>
         </div>
 
         <div className="flex items-center gap-2">
-          {activeTab === 'loans' ? (
-            <button
-              onClick={handleOpenAddLoan}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition"
-            >
-              <PlusCircle className="w-3.5 h-3.5" />
-              <span>Add Loan</span>
-            </button>
-          ) : activeTab === 'equity' ? (
+          {activeTab === 'equity' ? (
             <button
               onClick={() => setIsPartnerModalOpen(true)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition"
@@ -483,133 +512,134 @@ export const LoansPartnerEquity: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Loans View */}
-      {activeTab === 'loans' && (
+      {/* Machinery Loans & EMI Ledger Merged View */}
+      {activeTab === 'loans_emi' && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {loans.map((loan) => {
-              const machineName =
-                loan.machineName ||
-                machines.find((m) => m.id === loan.machineId || m.code === loan.machineCode)?.name ||
-                loan.machineCode ||
-                'Fleet Machine';
-              const financer = loan.financerName || loan.financierBank || 'Commercial Bank';
-              const interestRate = loan.interestRatePercent ?? loan.annualInterestRate ?? 8.5;
-              const paidCount = loan.paidEmisCount ?? loan.totalPaidEmis ?? 0;
-              const tenure = loan.tenureMonths || 48;
-              const progressPct = tenure > 0 ? Math.min(100, Math.round((paidCount / tenure) * 100)) : 0;
-              const balance = loan.remainingBalance ?? loan.outstandingPrincipalEstimate ?? 0;
-              const estMonthlyInterest = calculateMonthlyInterest(balance, interestRate);
-
-              return (
-                <div
-                  key={loan.id}
-                  className="rounded-[2rem] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-3 hover:shadow-md transition text-slate-800 dark:text-white flex flex-col justify-between"
-                >
-                  <div className="space-y-3">
-                    <div className="flex items-start justify-between">
-                      <div>
-                        <span className="font-mono text-xs font-bold text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-950/50 px-2 py-0.5 rounded-lg border border-orange-200 dark:border-orange-900/50">
-                          {loan.machineCode || 'ASSET'}
-                        </span>
-                        <h3 className="text-sm font-bold text-slate-900 dark:text-white mt-1.5">{machineName}</h3>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">{financer} • A/c {loan.loanAccountNo}</p>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-mono font-bold text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-950/40 px-2 py-0.5 rounded-lg border border-orange-200 dark:border-orange-900/40">
-                          {interestRate}% p.a.
-                        </span>
-                        <button
-                          onClick={() => handleEditLoan(loan)}
-                          className="p-1.5 text-slate-400 hover:text-orange-500 hover:bg-orange-50 dark:hover:bg-slate-800 rounded-xl transition"
-                          title="Edit Loan Facility & Modify Loan Amount"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                        {onDeleteLoan && (
-                          <button
-                            onClick={() => {
-                              setDeleteLoanTarget(loan);
-                            }}
-                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-slate-800 rounded-xl transition"
-                            title="Delete Loan Facility"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Progress Bar */}
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-xs text-slate-600 dark:text-slate-300">
-                        <span>Repaid: {paidCount} of {tenure} EMIs</span>
-                        <span className="font-bold text-slate-900 dark:text-white">{progressPct}%</span>
-                      </div>
-                      <div className="w-full bg-slate-100 dark:bg-slate-800 rounded-full h-2 overflow-hidden border border-slate-200 dark:border-slate-700">
-                        <div
-                          className="bg-orange-500 h-full rounded-full transition-all"
-                          style={{ width: `${progressPct}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 text-xs">
-                      <div>
-                        <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase block font-semibold">Principal Financed</span>
-                        <span className="font-mono font-bold text-slate-900 dark:text-white text-xs">
-                          {formatCurrency(loan.principalAmount ?? loan.totalPrincipal ?? 0)}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase block font-semibold">Monthly EMI</span>
-                        <span className="font-mono font-bold text-slate-900 dark:text-white text-xs">
-                          {formatCurrency(loan.monthlyEmiAmount || 0)}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase block font-semibold">Monthly Interest</span>
-                        <span className="font-mono font-bold text-amber-600 dark:text-amber-400 text-xs">
-                          ~{formatCurrency(estMonthlyInterest)}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                    <span className="text-xs text-slate-600 dark:text-slate-400">
-                      Balance: <strong className="text-rose-600 dark:text-rose-400 font-mono">{formatCurrency(balance)}</strong>
-                    </span>
-                    <button
-                      onClick={() => handleOpenRepayModal(loan)}
-                      className="px-3.5 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 text-emerald-700 dark:text-emerald-400 text-xs font-bold border border-emerald-200 dark:border-emerald-800 transition active:scale-95 flex items-center gap-1.5"
-                    >
-                      <CreditCard className="w-3.5 h-3.5" />
-                      <span>Record Repayment</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          <EMILedger
+            loans={loans}
+            emiHistory={emiHistory || []}
+            machines={machines}
+            settings={settings || ({ companyName: 'Master Machinery' } as any)}
+            lang={lang}
+            onAddLoan={onAddLoan}
+            onUpdateLoan={onUpdateLoan || (() => {})}
+            onDeleteLoan={onDeleteLoan || (() => {})}
+            onRecordEmiPayment={onRecordEmiPayment}
+            onUpdateEmiPayment={onUpdateEmiPayment}
+            onApproveEmiPayment={onApproveEmiPayment}
+            onDeleteEmiPayment={onDeleteEmiPayment}
+            onViewReceipt={onViewReceipt}
+          />
         </div>
       )}
 
       {/* Partner Equity View */}
-      {activeTab === 'equity' && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {partners.map((p) => {
-              const partnerName = p.partnerName || p.name || 'Partner';
-              const ownership = p.ownershipPercent ?? p.sharePercent ?? 0;
-              const capital = p.initialCapitalInvested ?? p.capitalInvested ?? 0;
-              const draws = p.totalDrawsTaken ?? p.totalDrawingsWithdrawn ?? 0;
-              const phone = p.phone || p.contactNumber || '';
+      {activeTab === 'equity' && (() => {
+        const dividendRules = settings?.dividendRules;
+        const isReserveActive = dividendRules?.reserveThresholdEnabled !== false;
+        const minOperatingFloat = isReserveActive ? (dividendRules?.minOperatingFloat ?? 100000) : 0;
+        const depreciationPercent = isReserveActive ? (dividendRules?.depreciationReservePercent ?? 10) : 0;
+        const emergencyBuffer = isReserveActive ? (dividendRules?.emergencyRepairBuffer ?? 50000) : 0;
 
-              const profitShare = (netProfit * ownership) / 100;
-              const netReceivableDividend = Math.max(0, profitShare - draws);
+        const fleetDepreciationReserve = (Math.max(0, netProfit) * depreciationPercent) / 100;
+        const totalReservedCapital = isReserveActive ? (minOperatingFloat + fleetDepreciationReserve + emergencyBuffer) : 0;
+        const distributableProfitPool = Math.max(0, netProfit - totalReservedCapital);
+        const isFloatProtected = netProfit < totalReservedCapital && isReserveActive;
 
-              return (
+        return (
+          <div className="space-y-4">
+            {/* Working Capital Reserve Guardrail Banner */}
+            <div className="p-4 sm:p-5 rounded-[2rem] bg-gradient-to-r from-amber-500/10 via-orange-500/5 to-slate-900 border border-amber-500/30 text-slate-800 dark:text-white space-y-3 shadow-sm">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-amber-500/20 pb-2.5">
+                <div className="flex items-center gap-2">
+                  <div className="p-1.5 rounded-xl bg-amber-500 text-white font-bold">
+                    <Landmark className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h4 className="text-xs font-black uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                      {lang === 'gu' ? 'કાર્યકારી મૂડી અને અનામત ભંડોળ ગાર્ડરેલ' : 'Working Capital & Dividend Reserve Engine'}
+                    </h4>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {lang === 'gu'
+                        ? 'ઓપરેશનલ કેશ ફ્લોટ, મશીનરી ઘસારો અને આકસ્મિક રીપેરિંગ બાદ કર્યા પછી જ ડિવિડન્ડ વહેંચણી.'
+                        : 'Enforces mandatory operating float and fleet depreciation reserves before calculating partner dividend pool.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                    isFloatProtected 
+                      ? 'bg-rose-100 text-rose-800 border border-rose-300' 
+                      : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                  }`}>
+                    {isFloatProtected ? 'Float Locked • અનામત સુરક્ષિત' : 'Dividends Unlocked • વહેંચણી યોગ્ય'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Reserve Breakdown Metrics */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
+                <div className="p-2.5 rounded-xl bg-white/70 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800">
+                  <span className="text-[10px] text-slate-500 block font-semibold uppercase">Gross Net Profit</span>
+                  <p className="text-sm font-bold font-mono text-slate-900 dark:text-white mt-0.5">
+                    {formatCurrency(netProfit)}
+                  </p>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-white/70 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800">
+                  <span className="text-[10px] text-amber-600 dark:text-amber-400 block font-semibold uppercase">Min Float Reserve</span>
+                  <p className="text-sm font-bold font-mono text-amber-600 dark:text-amber-400 mt-0.5">
+                    -{formatCurrency(minOperatingFloat)}
+                  </p>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-white/70 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800">
+                  <span className="text-[10px] text-amber-600 dark:text-amber-400 block font-semibold uppercase">Depreciation ({depreciationPercent}%)</span>
+                  <p className="text-sm font-bold font-mono text-amber-600 dark:text-amber-400 mt-0.5">
+                    -{formatCurrency(fleetDepreciationReserve)}
+                  </p>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-white/70 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800">
+                  <span className="text-[10px] text-amber-600 dark:text-amber-400 block font-semibold uppercase">Breakdown Buffer</span>
+                  <p className="text-sm font-bold font-mono text-amber-600 dark:text-amber-400 mt-0.5">
+                    -{formatCurrency(emergencyBuffer)}
+                  </p>
+                </div>
+
+                <div className="col-span-2 sm:col-span-1 p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30">
+                  <span className="text-[10px] text-emerald-600 dark:text-emerald-400 block font-semibold uppercase">Distributable Pool</span>
+                  <p className="text-sm font-black font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">
+                    {formatCurrency(distributableProfitPool)}
+                  </p>
+                </div>
+              </div>
+
+              {isFloatProtected && (
+                <div className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 p-2 rounded-xl border border-rose-200 dark:border-rose-900 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {lang === 'gu'
+                      ? `સુરક્ષા ચેતવણી: ન્યૂનતમ કાર્યકારી મૂડી (₹${minOperatingFloat.toLocaleString('en-IN')}) જાળવવા માટે ડિવિડન્ડ ઉપાડ અનામત રખાયેલ છે.`
+                      : `Capital Guard: Dividend draws restricted to maintain minimum working float (₹${minOperatingFloat.toLocaleString('en-IN')}).`}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {partners.map((p) => {
+                const partnerName = p.partnerName || p.name || 'Partner';
+                const ownership = p.ownershipPercent ?? p.sharePercent ?? 0;
+                const capital = p.initialCapitalInvested ?? p.capitalInvested ?? 0;
+                const draws = p.totalDrawsTaken ?? p.totalDrawingsWithdrawn ?? 0;
+                const phone = p.phone || p.contactNumber || '';
+
+                const profitShare = (distributableProfitPool * ownership) / 100;
+                const netReceivableDividend = Math.max(0, profitShare - draws);
+
+                return (
                 <div
                   key={p.id}
                   className="rounded-[2rem] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-3 flex flex-col justify-between hover:shadow-md transition text-slate-800 dark:text-white"
@@ -699,20 +729,22 @@ export const LoansPartnerEquity: React.FC<Props> = ({
             })}
           </div>
         </div>
-      )}
+      ); })()}
 
-      {/* Shared Maintenance & Partner Splits View */}
-      {activeTab === 'maintenance_splits' && (
-        <PartnerMaintenanceSplitManager
-          expenses={partnerMaintenanceExpenses}
+      {/* 50/50 Partnership & Maintenance Splits Combined View (Priority) */}
+      {activeTab === 'partnership_ledger' && (
+        <PartnershipLedgerView
+          entries={partnershipLedger}
+          lang={lang}
+          onSaveEntries={onSavePartnershipLedger}
+          partnerMaintenanceExpenses={partnerMaintenanceExpenses}
           partners={partners}
           machines={machines}
           settings={settings || ({ companyName: 'Master Machinery' } as any)}
-          lang={lang}
-          onAddExpense={onAddPartnerMaintenanceExpense || (() => {})}
-          onUpdateExpense={onUpdatePartnerMaintenanceExpense || (() => {})}
-          onDeleteExpense={onDeletePartnerMaintenanceExpense || (() => {})}
-          onSettleSplit={onSettlePartnerSplit}
+          onAddPartnerMaintenanceExpense={onAddPartnerMaintenanceExpense}
+          onUpdatePartnerMaintenanceExpense={onUpdatePartnerMaintenanceExpense}
+          onDeletePartnerMaintenanceExpense={onDeletePartnerMaintenanceExpense}
+          onSettlePartnerSplit={onSettlePartnerSplit}
         />
       )}
 
@@ -918,13 +950,16 @@ export const LoansPartnerEquity: React.FC<Props> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Paid EMIs Count</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {lang === 'gu' ? 'ચૂકવેલ EMI સંખ્યા (0 કે 1 થી શરૂ કરો)' : 'Paid EMIs Count (Start at 0 or 1)'}
+                  </label>
                   <input
                     type="number"
                     min="0"
-                    value={loanForm.paidEmisCount}
-                    onChange={(e) => setLoanForm({ ...loanForm, paidEmisCount: parseInt(e.target.value) || 0 })}
+                    value={loanForm.paidEmisCount ?? 0}
+                    onChange={(e) => setLoanForm({ ...loanForm, paidEmisCount: Math.max(0, parseInt(e.target.value) || 0) })}
                     className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-orange-500"
+                    placeholder="0"
                   />
                 </div>
                 <div>
