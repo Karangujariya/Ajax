@@ -66,6 +66,7 @@ interface Props {
     splitId: string,
     settlementData: any
   ) => void;
+  pendingAction?: { action: string; timestamp: number } | null;
 }
 
 const STORAGE_KEY = 'partnership_ledger_v1';
@@ -143,15 +144,17 @@ const DEFAULT_SEEDED_ENTRIES: PartnershipLedgerEntry[] = [
 
 const STANDARD_CATEGORIES = [
   { value: 'Machinery Maintenance & Spares', gu: 'મશીનરી મેન્ટેનન્સ અને પાર્ટ્સ', en: 'Machinery Maintenance & Spares' },
+  { value: 'Machinery Rent & Hiring Income', gu: 'મશીનરી ભાડા આવક (Rent Income)', en: 'Machinery Rent & Hiring Income' },
   { value: 'SBI Loan Interest', gu: 'SBI લોન પર વ્યાજ / EMI', en: 'SBI Loan Interest & EMI' },
   { value: 'Machinery Purchase / Capital', gu: 'મશીન કિંમત / એસેટ ખરીદી', en: 'Machinery Purchase / Capital' },
+  { value: 'Client Payment & Advance', gu: 'ગ્રાહક પેમેન્ટ અને એડવાન્સ આવક', en: 'Client Payment & Advance' },
   { value: 'Site Travel & Food', gu: 'સાઇટ ટિકિટ, સ્ટેમ્પ અને મુસાફરી', en: 'Site Travel, Rail Ticket & Food' },
   { value: 'Diesel & Bulk Fuel', gu: 'ડીઝલ અને બળતણ ખર્ચ', en: 'Diesel & Bulk Fuel' },
   { value: 'Transportation & Logistics', gu: 'ટ્રાન્સપોર્ટેશન અને ક્રેન ભાડું', en: 'Transportation & Crane Mobilization' },
   { value: 'Office & Yard Expenses', gu: 'ઓફિસ અને યાર્ડ મેન્ટેનન્સ', en: 'Office & Yard Expenses' },
   { value: 'RTO Taxes & Insurance', gu: 'RTO ટેક્સ અને ઇન્સ્યોરન્સ', en: 'RTO Taxes & Insurance' },
   { value: '50/50 Settlement Transfer', gu: '50/50 સરભર પતાવટ', en: '50/50 Settlement Transfer' },
-  { value: 'Other Operations', gu: 'અન્ય સામાન્ય ખર્ચ', en: 'Other Operations' }
+  { value: 'Other Operations', gu: 'અન્ય સામાન્ય ખર્ચ / આવક', en: 'Other Operations' }
 ];
 
 const dict = {
@@ -199,6 +202,7 @@ export const PartnershipLedgerView: React.FC<Props> = ({
   onUpdatePartnerMaintenanceExpense,
   onDeletePartnerMaintenanceExpense,
   onSettlePartnerSplit,
+  pendingAction,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'general' | 'maintenance'>('general');
 
@@ -255,7 +259,7 @@ export const PartnershipLedgerView: React.FC<Props> = ({
   const [voucherForm, setVoucherForm] = useState<{
     serialRef: string;
     date: string;
-    type: 'Expense' | 'Settlement';
+    type: 'Expense' | 'Income' | 'Settlement';
     category: string;
     description: string;
     amount: string;
@@ -366,6 +370,7 @@ export const PartnershipLedgerView: React.FC<Props> = ({
       }
 
       const isSettlement = item.type === 'Settlement';
+      const isIncome = item.type === 'Income';
       // Only approved vouchers affect the balance
       if (!isDraft) {
         if (isSettlement) {
@@ -378,8 +383,18 @@ export const PartnershipLedgerView: React.FC<Props> = ({
             runningKaran -= item.amount;
             jayeshCount++;
           }
+        } else if (isIncome) {
+          const receiver = item.receiver || item.payee || item.payer || 'Karan';
+          if (receiver === 'Karan') {
+            runningKaran -= item.amount;
+            karanCount++;
+          } else {
+            runningJayesh -= item.amount;
+            jayeshCount++;
+          }
         } else {
-          if (item.payee === 'Karan') {
+          const payer = item.payee || item.payer || 'Karan';
+          if (payer === 'Karan') {
             runningKaran += item.amount;
             karanCount++;
           } else {
@@ -498,6 +513,13 @@ export const PartnershipLedgerView: React.FC<Props> = ({
     });
     setIsVoucherModalOpen(true);
   };
+
+  // Trigger voucher creation when pendingAction matches
+  useEffect(() => {
+    if (pendingAction?.action === 'new_partnership_voucher') {
+      handleOpenCreateVoucher();
+    }
+  }, [pendingAction]);
 
   // Open Edit Voucher Modal
   const handleEditVoucher = (entry: PartnershipLedgerEntry) => {
@@ -1539,7 +1561,8 @@ export const PartnershipLedgerView: React.FC<Props> = ({
                     onChange={(e) => setVoucherForm({ ...voucherForm, type: e.target.value as any })}
                     className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-orange-600 dark:text-orange-400 focus:outline-none focus:border-orange-500"
                   >
-                    <option value="Expense">{lang === 'gu' ? '૫૦/૫૦ ખર્ચ (50/50 Joint Expense)' : '50/50 Joint Expense'}</option>
+                    <option value="Expense">{lang === 'gu' ? '૫૦/૫૦ સંયુક્ત ખર્ચ (50/50 Joint Expense)' : '50/50 Joint Expense'}</option>
+                    <option value="Income">{lang === 'gu' ? '૫૦/૫૦ આવક / ભાડું (50/50 Income / Rent)' : '50/50 Income / Rent'}</option>
                     <option value="Settlement">{lang === 'gu' ? 'સરભર પતાવટ (Settlement Transfer)' : 'Settlement Transfer'}</option>
                   </select>
                 </div>
@@ -1562,7 +1585,7 @@ export const PartnershipLedgerView: React.FC<Props> = ({
                 </div>
               </div>
 
-              {/* Row 2: Paid By & Fleet Machine Tag */}
+              {/* Row 2: Paid By / Received By & Fleet Machine Tag */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {voucherForm.type === 'Expense' ? (
                   <div>
@@ -1573,6 +1596,23 @@ export const PartnershipLedgerView: React.FC<Props> = ({
                       value={voucherForm.payee}
                       onChange={(e) => setVoucherForm({ ...voucherForm, payee: e.target.value })}
                       className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold focus:outline-none focus:border-orange-500"
+                    >
+                      <option value="Karan">કરણ (Karan) • 50% Share</option>
+                      <option value="Jayeshbhai">જયેશભાઈ (Jayeshbhai) • 50% Share</option>
+                      {partners.filter(p => p.partnerName !== 'Karan' && p.partnerName !== 'Jayeshbhai').map(p => (
+                        <option key={p.id} value={p.partnerName}>{p.partnerName}</option>
+                      ))}
+                    </select>
+                  </div>
+                ) : voucherForm.type === 'Income' ? (
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                      {lang === 'gu' ? 'કોને મળ્યા? / જમા (Received By) *' : 'Received By (Partner) *'}
+                    </label>
+                    <select
+                      value={voucherForm.payee}
+                      onChange={(e) => setVoucherForm({ ...voucherForm, payee: e.target.value, receiver: e.target.value })}
+                      className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-emerald-600 dark:text-emerald-400 focus:outline-none focus:border-emerald-500"
                     >
                       <option value="Karan">કરણ (Karan) • 50% Share</option>
                       <option value="Jayeshbhai">જયેશભાઈ (Jayeshbhai) • 50% Share</option>

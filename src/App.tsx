@@ -343,10 +343,16 @@ export const App: React.FC = () => {
   const handleUniversalAction = (actionKey: string) => {
     setPendingAction({ action: actionKey, timestamp: Date.now() });
     if (
+      actionKey === 'new_partnership_voucher' ||
+      actionKey === '50_50_partnership' ||
+      actionKey === 'partnership' ||
+      actionKey === 'partnership_ledger'
+    ) {
+      setActiveTab('50_50_partnership');
+    } else if (
       actionKey === 'new_voucher' ||
       actionKey === 'new_expense' ||
-      actionKey === 'new_income' ||
-      false
+      actionKey === 'new_income'
     ) {
       setActiveTab('ledger');
     } else if (
