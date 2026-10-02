@@ -1,6 +1,4 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { auth } from '../lib/firebase';
-import { signOut } from 'firebase/auth';
 import { CompanySettings, Language, ERPState } from '../types/erp';
 import { getTranslation } from '../utils/translations';
 import { performCloudBackup, fetchCloudSnapshotsList, CloudSnapshotSummary } from '../lib/backupService';
@@ -55,7 +53,6 @@ import {
   DollarSign,
   Landmark,
   FileSpreadsheet,
-  LogOut,
   Truck,
   LayoutDashboard,
   FolderOpen,
@@ -523,24 +520,6 @@ export const SecurityBrandingModal: React.FC<Props> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={() => {
-                try {
-                  sessionStorage.removeItem('demo_bypass_user');
-                } catch (e) {}
-                signOut(auth).then(() => {
-                  window.location.reload();
-                }).catch(() => {
-                  window.location.reload();
-                });
-              }}
-              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-rose-900/50 text-slate-300 hover:text-rose-400 text-xs font-bold border border-slate-700 hover:border-rose-800 transition"
-              title="Sign out of application"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Sign Out</span>
-            </button>
-
             {/* Quick Re-lock button */}
             {formData.isPinLocked && (
               <button

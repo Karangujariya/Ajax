@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
-import { db, auth } from './lib/firebase';
-import { onAuthStateChanged, User } from 'firebase/auth';
+import { db } from './lib/firebase';
 import { performCloudBackup } from './lib/backupService';
 import {
   ERPState,
@@ -34,7 +33,6 @@ import { Navbar } from './components/Navbar';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { DashboardOverview } from './components/DashboardOverview';
 import { MasterLedger } from './components/MasterLedger';
-import { LoginPage } from './components/LoginPage';
 import { FleetAssets } from './components/FleetAssets';
 import { ClientContracts } from './components/ClientContracts';
 import { PayrollStaff } from './components/PayrollStaff';
@@ -95,19 +93,6 @@ function sanitizeERPData(raw: any): ERPState {
 
 export const App: React.FC = () => {
   const [showSplash, setShowSplash] = useState(false);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-
-  // Authentication State tracking inside App to conditionally bypass Firestore when unauthenticated (Demo Bypass Mode)
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [isAuthLoaded, setIsAuthLoaded] = useState(false);
-
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (usr) => {
-      setCurrentUser(usr);
-      setIsAuthLoaded(true);
-    });
-    return () => unsubscribe();
-  }, []);
 
   // Cloud Sync State
   const [data, setData] = useState<ERPState>(() => {
@@ -129,19 +114,8 @@ export const App: React.FC = () => {
   const [isSyncing, setIsSyncing] = useState(false);
   const isInitialMount = useRef(true);
 
-  // Firestore Live Real-time Auto-Sync Listener (only runs for authenticated Google Accounts)
+  // Firestore Live Real-time Auto-Sync Listener
   useEffect(() => {
-    if (!isAuthLoaded) return;
-
-    const isRealAuth = !!currentUser;
-    const isDemoBypass = !!sessionStorage.getItem('demo_bypass_user');
-
-    if (!isRealAuth || isDemoBypass) {
-      console.log('[AI Studio] Local Demo/Offline Mode detected. Bypassing Firestore database listener.');
-      setIsDataLoaded(true);
-      return;
-    }
-
     const docRef = doc(db, 'erp', 'master_v1');
     const unsubscribe = onSnapshot(
       docRef,
@@ -159,20 +133,20 @@ export const App: React.FC = () => {
           // Initialize remote database on first connect
           const cleanInitial = JSON.parse(JSON.stringify(sanitizeERPData(initialERPData)));
           setDoc(docRef, cleanInitial, { merge: true }).catch((err) => {
-            console.error('Failed to initialize remote schema:', err);
+            console.warn('Initial remote schema setup note:', err);
           });
         }
         setIsDataLoaded(true);
         setIsSyncing(false);
       },
       (error) => {
-        console.warn('Firestore real-time sync listener error (running offline-capable):', error);
+        console.warn('Firestore sync listener note (running offline/local mode):', error);
         setIsDataLoaded(true);
         setIsSyncing(false);
       }
     );
     return () => unsubscribe();
-  }, [isAuthLoaded, currentUser]);
+  }, []);
 
   // Auto-synchronous: automatically syncs every state change to Firestore and localStorage
   useEffect(() => {
@@ -187,15 +161,6 @@ export const App: React.FC = () => {
       console.error('Error persisting state to localStorage:', e);
     }
 
-    // Check if real authentication is loaded and active
-    const isRealAuth = !!currentUser;
-    const isDemoBypass = !!sessionStorage.getItem('demo_bypass_user');
-
-    if (!isAuthLoaded || !isRealAuth || isDemoBypass) {
-      // In Demo Bypass or unauthenticated state, skip remote writing to prevent write-permission errors
-      return;
-    }
-
     setIsSyncing(true);
     const syncTimeout = setTimeout(() => {
       try {
@@ -205,7 +170,7 @@ export const App: React.FC = () => {
             setIsSyncing(false);
           })
           .catch((err) => {
-            console.error('Auto synchronous cloud sync error:', err);
+            console.warn('Auto sync cloud note:', err);
             setIsSyncing(false);
           });
       } catch (err) {
@@ -215,7 +180,7 @@ export const App: React.FC = () => {
     }, 400);
 
     return () => clearTimeout(syncTimeout);
-  }, [data, isAuthLoaded, currentUser]);
+  }, [data]);
 
   // Automated Daily Cloud Backup
   useEffect(() => {
@@ -1810,10 +1775,6 @@ export const App: React.FC = () => {
       theme: nextTheme,
     });
   };
-
-  if (!isAuthenticated && !showSplash) {
-    return <LoginPage onLogin={() => setIsAuthenticated(true)} />;
-  }
 
   const handleNavigateTab = (tab: string) => {
     if (tab === 'settings') {

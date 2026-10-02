@@ -1,7 +1,6 @@
 import React, { StrictMode, Component, ErrorInfo, ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
-import { AuthGate } from './components/AuthGate';
 import './index.css';
 
 interface Props {
@@ -84,9 +83,7 @@ class ErrorBoundary extends Component<Props, State> {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
-      <AuthGate>
-        <App />
-      </AuthGate>
+      <App />
     </ErrorBoundary>
   </StrictMode>,
 );
