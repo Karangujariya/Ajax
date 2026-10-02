@@ -1544,7 +1544,7 @@ export const App: React.FC = () => {
     setData((prev) => {
       let updatedLedger = [...prev.ledger];
 
-      // Set of approved entry IDs
+      // Set of approved entry IDs and their potential tx-plv IDs
       const approvedIds = new Set(
         entries.filter((e) => e.status !== 'DRAFT').map((e) => e.id)
       );
@@ -1558,26 +1558,63 @@ export const App: React.FC = () => {
         return true;
       });
 
-      // Synchronize all approved partnership entries into master ledger
+      // Synchronize all approved partnership entries into master ledger with ZERO duplicates
       entries.forEach((entry) => {
-        if (entry.status === 'DRAFT') return;
+        if (entry.status === 'DRAFT' || entry.syncedToMasterLedger === false) return;
 
         const txId = entry.masterLedgerTxId || `tx-plv-${entry.id}`;
-        const voucherNum = entry.voucherNumber || entry.serialRef || `PLV-${entry.id.slice(-4)}`;
-        const existingIdx = updatedLedger.findIndex(
-          (tx) => tx.id === txId || (tx.serialRef === voucherNum && tx.partyType === 'partner')
-        );
+        const voucherNum = entry.voucherNumber || entry.serialRef || `50-50-VOUC-${entry.id.slice(-4)}`;
+        const serialLower = (entry.serialRef || voucherNum).trim().toLowerCase();
 
-        const category = entry.category || (entry.type === 'Settlement' ? 'Partner Dividend' : 'Machinery Maintenance & Spares');
-        const party = entry.type === 'Settlement'
+        // Find existing transaction index in master ledger
+        const existingIdx = updatedLedger.findIndex((tx) => {
+          if (tx.id === txId) return true;
+          if (entry.masterLedgerTxId && tx.id === entry.masterLedgerTxId) return true;
+          if (tx.id === `tx-plv-${entry.id}` || tx.id === entry.id) return true;
+          const txSerialLower = (tx.serialRef || '').trim().toLowerCase();
+          const txRefLower = (tx.referenceNo || '').trim().toLowerCase();
+          if (txSerialLower && (txSerialLower === serialLower || txSerialLower === voucherNum.toLowerCase())) return true;
+          if (txRefLower && (txRefLower === serialLower || txRefLower === voucherNum.toLowerCase())) return true;
+          // Fingerprint matching: same date, exact amount, and same receipt/voucherUrl
+          if (
+            tx.date === entry.date &&
+            Math.abs(Number(tx.amount) - Number(entry.amount)) < 0.01 &&
+            entry.receipt &&
+            tx.voucherUrl === entry.receipt
+          ) {
+            return true;
+          }
+          return false;
+        });
+
+        const isSettlement = entry.type === 'Settlement';
+        const isIncome = entry.type === 'Income';
+
+        const category =
+          entry.category ||
+          (isSettlement
+            ? '50/50 Settlement Transfer'
+            : isIncome
+            ? 'Machinery Rent & Hiring Income'
+            : 'Machinery Maintenance & Spares');
+
+        const party = isSettlement
           ? `${entry.payer || 'Karan'} → ${entry.receiver || 'Jayeshbhai'} (50/50 Settlement)`
-          : `${entry.payee || 'Partner'} (50/50 Partner Share)`;
+          : isIncome
+          ? `${entry.payee || entry.receiver || 'Partner'} (50/50 Partner Share)`
+          : `${entry.payee || entry.payer || 'Partner'} (50/50 Partner Share)`;
+
+        const txType: 'INCOME' | 'EXPENSE' | 'TRANSFER' = isSettlement
+          ? 'TRANSFER'
+          : isIncome
+          ? 'INCOME'
+          : 'EXPENSE';
 
         const syncTx: LedgerTransaction = {
-          id: txId,
+          id: existingIdx >= 0 ? updatedLedger[existingIdx].id : txId,
           serialRef: voucherNum,
           date: entry.date || new Date().toISOString().split('T')[0],
-          type: entry.type === 'Settlement' ? 'TRANSFER' : 'EXPENSE',
+          type: txType,
           category,
           partyName: party,
           partyType: 'partner',
@@ -1585,7 +1622,9 @@ export const App: React.FC = () => {
           amount: Number(entry.amount) || 0,
           paymentMode: (entry.paymentMethod as any) || 'UPI',
           referenceNo: entry.referenceNo || voucherNum,
-          narration: entry.narration || `50/50 Partnership: ${entry.description || ''}${entry.remarks ? ` (${entry.remarks})` : ''}`,
+          narration:
+            entry.narration ||
+            `50/50 Partnership: ${entry.description || ''}${entry.remarks ? ` (${entry.remarks})` : ''}`,
           lineItems: entry.lineItems,
           isVerified: true,
           voucherUrl: entry.receipt || undefined,
@@ -1595,16 +1634,45 @@ export const App: React.FC = () => {
         };
 
         if (existingIdx >= 0) {
-          updatedLedger[existingIdx] = { ...updatedLedger[existingIdx], ...syncTx };
+          updatedLedger[existingIdx] = {
+            ...updatedLedger[existingIdx],
+            ...syncTx,
+            id: updatedLedger[existingIdx].id, // Keep established primary key
+          };
         } else {
           updatedLedger = [syncTx, ...updatedLedger];
         }
       });
 
+      // Global Master Ledger Deduplication Pass to scrub any accidental duplicate copies
+      const cleanLedger: LedgerTransaction[] = [];
+      const seenTxIds = new Set<string>();
+      const seenVoucherSerials = new Set<string>();
+
+      updatedLedger.forEach((tx) => {
+        if (!tx.id || seenTxIds.has(tx.id)) return;
+
+        // If it is a 50/50 partnership voucher, guarantee only one instance per voucher serial
+        const serial = (tx.serialRef || '').trim().toLowerCase();
+        const isPartnershipVoucher =
+          tx.id.startsWith('tx-plv-') ||
+          tx.id.startsWith('ml-imp-') ||
+          serial.startsWith('50-50-') ||
+          serial.startsWith('plv-');
+
+        if (isPartnershipVoucher && serial) {
+          if (seenVoucherSerials.has(serial)) return;
+          seenVoucherSerials.add(serial);
+        }
+
+        seenTxIds.add(tx.id);
+        cleanLedger.push(tx);
+      });
+
       return {
         ...prev,
         partnershipLedger: entries,
-        ledger: updatedLedger,
+        ledger: cleanLedger,
       };
     });
   };
