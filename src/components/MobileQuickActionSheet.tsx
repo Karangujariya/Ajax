@@ -15,7 +15,8 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   Camera,
-  Landmark
+  Landmark,
+  Scale
 } from 'lucide-react';
 import { Language } from '../types/erp';
 import { getTranslation, t } from '../utils/translations';
@@ -46,6 +47,16 @@ export const MobileQuickActionSheet: React.FC<Props> = ({
       color: 'bg-orange-50 dark:bg-orange-950/50 text-orange-600 dark:text-orange-400 border-orange-200 dark:border-orange-800',
       badge: lang === 'gu' ? 'વાઉચર' : lang === 'hi' ? 'वाउचर' : 'Voucher',
       badgeColor: 'bg-orange-100 text-orange-800 dark:bg-orange-900/60 dark:text-orange-300',
+    },
+    {
+      id: 'new_partnership_voucher',
+      title: lang === 'gu' ? '૫૦/૫૦ વાઉચર' : lang === 'hi' ? '50/50 वाउचर' : '50/50 Voucher',
+      subtitle: lang === 'gu' ? '૫૦/૫૦ ભાગીદારી' : lang === 'hi' ? '50/50 साझेदारी' : '50/50 Partnership',
+      description: lang === 'gu' ? 'પાર્ટનર ખર્ચ, આવક (Rent) કે ૫૦/૫૦ સરભર પતાવટ વાઉચર બનાવો' : lang === 'hi' ? 'पार्टनर खर्च, किराया आय या 50/50 समाधान दर्ज करें' : 'Record 50/50 partner expense, rent inflow or settlement',
+      icon: Scale,
+      color: 'bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-800',
+      badge: lang === 'gu' ? '૫૦/૫૦' : lang === 'hi' ? '50/50' : '50/50',
+      badgeColor: 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-300',
     },
     {
       id: 'new_hmr',

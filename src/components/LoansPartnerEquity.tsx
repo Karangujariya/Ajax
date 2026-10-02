@@ -9,6 +9,8 @@ import {
   CompanySettings,
   PartnershipLedgerEntry,
   LedgerTransaction,
+  RentalContract,
+  HMRFuelLog,
 } from '../types/erp';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import {
@@ -34,12 +36,19 @@ import {
   Wrench,
   Wallet,
   AlertTriangle,
+  TrendingUp,
+  TrendingDown,
+  Truck,
+  Fuel,
+  Printer,
+  Share2,
+  FileText,
+  Scale,
 } from 'lucide-react';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { VoucherUploadZone } from './VoucherUploadZone';
-import { PartnerMaintenanceSplitManager } from './PartnerMaintenanceSplitManager';
-import { PartnershipLedgerView } from './PartnershipLedgerView';
 import { EMILedger } from './EMILedger';
+import { PartnerCapitalStatementModal } from './PartnerCapitalStatementModal';
 
 interface Props {
   loans: AssetLoan[];
@@ -87,7 +96,13 @@ interface Props {
   onApproveEmiPayment?: (paymentId: string) => void;
   onDeleteEmiPayment?: (paymentId: string) => void;
   onViewReceipt?: (tx: LedgerTransaction) => void;
-  initialSubTab?: 'partnership_ledger' | 'loans_emi' | 'equity';
+  initialSubTab?: 'loans_emi' | 'equity' | 'asset_pnl';
+  onNavigateToMasterCashFlow?: () => void;
+
+  // Connected telemetry & transaction datasets for Asset-Level P&L
+  contracts?: RentalContract[];
+  ledger?: LedgerTransaction[];
+  hmrLogs?: HMRFuelLog[];
 }
 
 export const LoansPartnerEquity: React.FC<Props> = ({
@@ -117,9 +132,13 @@ export const LoansPartnerEquity: React.FC<Props> = ({
   onDeleteEmiPayment,
   onViewReceipt,
   initialSubTab,
+  onNavigateToMasterCashFlow,
+  contracts = [],
+  ledger = [],
+  hmrLogs = [],
 }) => {
-  const [activeTab, setActiveTab] = useState<'partnership_ledger' | 'loans_emi' | 'equity'>(
-    initialSubTab || 'partnership_ledger'
+  const [activeTab, setActiveTab] = useState<'loans_emi' | 'equity' | 'asset_pnl'>(
+    initialSubTab || 'loans_emi'
   );
 
   useEffect(() => {
@@ -135,6 +154,7 @@ export const LoansPartnerEquity: React.FC<Props> = ({
   const [drawAmount, setDrawAmount] = useState<number>(50000);
   const [deleteLoanTarget, setDeleteLoanTarget] = useState<AssetLoan | null>(null);
   const [deletePartnerTarget, setDeletePartnerTarget] = useState<PartnerEquity | null>(null);
+  const [selectedPartnerForStatement, setSelectedPartnerForStatement] = useState<PartnerEquity | null>(null);
 
   // EMI Repayment Modal state (Draft support & receipt attachment)
   const [repayLoanTarget, setRepayLoanTarget] = useState<AssetLoan | null>(null);
@@ -216,6 +236,75 @@ export const LoansPartnerEquity: React.FC<Props> = ({
     (sum, p) => sum + (p.initialCapitalInvested ?? p.capitalInvested ?? 0),
     0
   );
+
+  // Asset-Level P&L Computation per machinery asset
+  const assetPnlReport = useMemo(() => {
+    return (machines || []).map((m) => {
+      // 1. Revenue: contracts + ledger income for this machine
+      const contractRevenue = (contracts || [])
+        .filter((c) => c.machineId === m.id)
+        .reduce((sum, c) => sum + (c.totalPaidAmount || c.totalBilledAmount || 0), 0);
+      const ledgerRevenue = (ledger || [])
+        .filter((tx) => tx.machineId === m.id && tx.type === 'INCOME')
+        .reduce((sum, tx) => sum + (tx.amount || 0), 0);
+      const totalRevenue = Math.max(contractRevenue, ledgerRevenue) > 0 ? Math.max(contractRevenue, ledgerRevenue) : (contractRevenue + ledgerRevenue);
+
+      // 2. Fuel: HMR fuel cost + ledger fuel expense
+      const hmrFuelCost = (hmrLogs || [])
+        .filter((h) => h.machineId === m.id)
+        .reduce((sum, h) => sum + (h.fuelTotalCost || 0), 0);
+      const ledgerFuelCost = (ledger || [])
+        .filter((tx) => tx.machineId === m.id && tx.type === 'EXPENSE' && (tx.category.toLowerCase().includes('fuel') || tx.category.toLowerCase().includes('diesel')))
+        .reduce((sum, tx) => sum + (tx.amount || 0), 0);
+      const totalFuelCost = Math.max(hmrFuelCost, ledgerFuelCost);
+
+      // 3. Maintenance: maintenance expenses + repair ledger
+      const maintExpenses = (partnerMaintenanceExpenses || [])
+        .filter((e) => e.machineId === m.id)
+        .reduce((sum, e) => sum + (e.grandTotal || e.totalCost || 0), 0);
+      const ledgerMaintCost = (ledger || [])
+        .filter((tx) => tx.machineId === m.id && tx.type === 'EXPENSE' && (tx.category.toLowerCase().includes('repair') || tx.category.toLowerCase().includes('maint') || tx.category.toLowerCase().includes('spare')))
+        .reduce((sum, tx) => sum + (tx.amount || 0), 0);
+      const totalMaintenanceCost = maintExpenses + ledgerMaintCost;
+
+      // 4. Financing EMI: emi payments recorded for this machine
+      const totalEmiPaid = (emiHistory || [])
+        .filter((h) => h.machineId === m.id || h.machineCode === m.code)
+        .reduce((sum, h) => sum + (h.amount || 0), 0);
+      const machineLoans = (loans || []).filter((l) => l.machineId === m.id || l.machineCode === m.code);
+      const activeMonthlyEmi = machineLoans.reduce((sum, l) => sum + (l.monthlyEmiAmount || 0), 0);
+
+      // 5. Net Operating Profit
+      const totalExpenses = totalFuelCost + totalMaintenanceCost + totalEmiPaid;
+      const netOperatingProfit = totalRevenue - totalExpenses;
+      const marginPercent = totalRevenue > 0 ? Math.round((netOperatingProfit / totalRevenue) * 100) : 0;
+
+      // 6. Partner Distributions
+      const partnerDistributions = (partners || []).map((p) => {
+        const pct = p.ownershipPercent || p.sharePercent || (partners.length > 0 ? Math.round(100 / partners.length) : 50);
+        const allocatedProfit = Math.round((netOperatingProfit * pct) / 100);
+        return {
+          partnerId: p.id,
+          partnerName: p.partnerName || p.name || 'Partner',
+          ownershipPercent: pct,
+          allocatedProfit,
+        };
+      });
+
+      return {
+        machine: m,
+        totalRevenue,
+        totalFuelCost,
+        totalMaintenanceCost,
+        totalEmiPaid,
+        activeMonthlyEmi,
+        totalExpenses,
+        netOperatingProfit,
+        marginPercent,
+        partnerDistributions,
+      };
+    });
+  }, [machines, contracts, ledger, hmrLogs, partnerMaintenanceExpenses, loans, emiHistory, partners]);
 
   // Automated interest calculation helper
   const handleAutoCalculateInterest = () => {
@@ -462,20 +551,6 @@ export const LoansPartnerEquity: React.FC<Props> = ({
       <div className="flex flex-col md:flex-row items-center justify-between gap-3 bg-slate-900 dark:bg-black p-2 rounded-[2rem] border border-slate-800">
         <div className="flex items-center gap-2 w-full md:w-auto overflow-x-auto scrollbar-none">
           <button
-            onClick={() => setActiveTab('partnership_ledger')}
-            className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl transition shrink-0 ${
-              activeTab === 'partnership_ledger'
-                ? 'bg-orange-500 text-white shadow-md shadow-orange-500/20'
-                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-            }`}
-          >
-            <Wallet className="w-3.5 h-3.5" />
-            <span>{settings?.customAliases?.partnershipLedger || '50/50 ભાગીદારી અને મેન્ટેનન્સ ખાતાવહી'} ({partnershipLedger.length})</span>
-            <span className="px-1.5 py-0.5 rounded-full text-[9px] bg-white/20 text-white uppercase font-black">
-              Priority
-            </span>
-          </button>
-          <button
             onClick={() => setActiveTab('loans_emi')}
             className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl transition shrink-0 ${
               activeTab === 'loans_emi'
@@ -485,6 +560,9 @@ export const LoansPartnerEquity: React.FC<Props> = ({
           >
             <CreditCard className="w-3.5 h-3.5" />
             <span>{settings?.customAliases?.emiLedger || (lang === 'gu' ? 'મશીનરી લોન અને EMI લેજર' : 'Machinery Loans & EMI Ledger')} ({loans.length})</span>
+            <span className="px-1.5 py-0.5 rounded-full text-[9px] bg-white/20 text-white uppercase font-black">
+              Active
+            </span>
           </button>
           <button
             onClick={() => setActiveTab('equity')}
@@ -497,9 +575,34 @@ export const LoansPartnerEquity: React.FC<Props> = ({
             <PieChart className="w-3.5 h-3.5" />
             <span>{settings?.customAliases?.equity || (lang === 'gu' ? 'પાર્ટનર મૂડી અને ડિવિડન્ડ' : 'Partner Equity & Dividends')} ({partners.length})</span>
           </button>
+          <button
+            onClick={() => setActiveTab('asset_pnl')}
+            className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl transition shrink-0 ${
+              activeTab === 'asset_pnl'
+                ? 'bg-orange-500 text-white shadow-md shadow-orange-500/20'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+            }`}
+          >
+            <TrendingUp className="w-3.5 h-3.5" />
+            <span>{lang === 'gu' ? 'મશીનવાર P&L અને વહેંચણી' : lang === 'hi' ? 'मशीनवार लाभ-हानि व साझेदारी' : 'Asset-Level P&L & Splits'}</span>
+            <span className="px-1.5 py-0.5 rounded-full text-[9px] bg-emerald-500/30 text-emerald-300 uppercase font-black">
+              Fleet P&L
+            </span>
+          </button>
         </div>
 
         <div className="flex items-center gap-2">
+          {onNavigateToMasterCashFlow && (
+            <button
+              type="button"
+              onClick={onNavigateToMasterCashFlow}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/30 text-orange-400 text-xs font-bold transition active:scale-95"
+              title={lang === 'gu' ? '૫૦/૫૦ ભાગીદારી ખાતાવહી માસ્ટર કેશ ફ્લો માં જુઓ' : 'View 50/50 Partnership in Master Cash Flow'}
+            >
+              <Scale className="w-3.5 h-3.5" />
+              <span>{lang === 'gu' ? '૫૦/૫૦ ભાગીદારી (કેશ ફ્લો) →' : '50/50 Partnership (Cash Flow) →'}</span>
+            </button>
+          )}
           {activeTab === 'equity' ? (
             <button
               onClick={() => setIsPartnerModalOpen(true)}
@@ -511,6 +614,29 @@ export const LoansPartnerEquity: React.FC<Props> = ({
           ) : null}
         </div>
       </div>
+
+      {/* Information Banner: 50% Partnership now in Master Cash Flow */}
+      {onNavigateToMasterCashFlow && (
+        <div className="p-3 rounded-2xl bg-gradient-to-r from-orange-500/10 via-amber-500/5 to-slate-900 border border-orange-500/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+          <div className="flex items-center gap-2">
+            <span className="p-1 rounded-lg bg-orange-500 text-white">
+              <Scale className="w-3.5 h-3.5" />
+            </span>
+            <span className="text-slate-600 dark:text-slate-300">
+              {lang === 'gu'
+                ? '૫૦/૫૦ ભાગીદારી અને મેન્ટેનન્સ ખાતાવહી હવે મુખ્ય કેશ ફ્લો (Master Cash Flow) માં સામેલ કરવામાં આવી છે.'
+                : '50/50 Partnership & Maintenance Ledger is now officially located inside Master Cash Flow.'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onNavigateToMasterCashFlow}
+            className="px-3 py-1 bg-orange-500 hover:bg-orange-600 text-white rounded-xl text-xs font-bold transition self-start sm:self-auto shrink-0 shadow-sm"
+          >
+            {lang === 'gu' ? 'કેશ ફ્લો પર જાઓ →' : 'Go to Master Cash Flow →'}
+          </button>
+        </div>
+      )}
 
       {/* Machinery Loans & EMI Ledger Merged View */}
       {activeTab === 'loans_emi' && (
@@ -713,15 +839,23 @@ export const LoansPartnerEquity: React.FC<Props> = ({
                     </div>
                   </div>
 
-                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2">
+                    <button
+                      onClick={() => setSelectedPartnerForStatement(p)}
+                      className="flex-1 py-2 px-3 rounded-xl bg-teal-50 dark:bg-teal-950/40 hover:bg-teal-100 dark:hover:bg-teal-900/50 text-xs font-bold text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-900/50 transition active:scale-98 flex items-center justify-center gap-1.5"
+                      title="View Capital Passbook & Full Account Statement"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>Passbook (ખાતાવહી)</span>
+                    </button>
                     <button
                       onClick={() => {
                         setSelectedPartnerForDraw(p);
                         setIsDrawModalOpen(true);
                       }}
-                      className="w-full py-2 px-3 rounded-xl bg-orange-50 dark:bg-orange-950/40 hover:bg-orange-100 text-xs font-bold text-orange-600 dark:text-orange-400 border border-orange-200 dark:border-orange-900/40 transition active:scale-98"
+                      className="py-2 px-3 rounded-xl bg-orange-50 dark:bg-orange-950/40 hover:bg-orange-100 text-xs font-bold text-orange-600 dark:text-orange-400 border border-orange-200 dark:border-orange-900/40 transition active:scale-98"
                     >
-                      + Record Partner Drawing
+                      + Draw
                     </button>
                   </div>
                 </div>
@@ -731,22 +865,224 @@ export const LoansPartnerEquity: React.FC<Props> = ({
         </div>
       ); })()}
 
-      {/* 50/50 Partnership & Maintenance Splits Combined View (Priority) */}
-      {activeTab === 'partnership_ledger' && (
-        <PartnershipLedgerView
-          entries={partnershipLedger}
-          lang={lang}
-          onSaveEntries={onSavePartnershipLedger}
-          partnerMaintenanceExpenses={partnerMaintenanceExpenses}
-          partners={partners}
-          machines={machines}
-          settings={settings || ({ companyName: 'Master Machinery' } as any)}
-          onAddPartnerMaintenanceExpense={onAddPartnerMaintenanceExpense}
-          onUpdatePartnerMaintenanceExpense={onUpdatePartnerMaintenanceExpense}
-          onDeletePartnerMaintenanceExpense={onDeletePartnerMaintenanceExpense}
-          onSettlePartnerSplit={onSettlePartnerSplit}
-        />
-      )}
+
+      {/* Asset-Level P&L & Profit Distribution Module */}
+      {activeTab === 'asset_pnl' && (() => {
+        const fleetTotalRevenue = assetPnlReport.reduce((sum, a) => sum + a.totalRevenue, 0);
+        const fleetTotalFuel = assetPnlReport.reduce((sum, a) => sum + a.totalFuelCost, 0);
+        const fleetTotalMaint = assetPnlReport.reduce((sum, a) => sum + a.totalMaintenanceCost, 0);
+        const fleetTotalEmi = assetPnlReport.reduce((sum, a) => sum + a.totalEmiPaid, 0);
+        const fleetNetProfit = assetPnlReport.reduce((sum, a) => sum + a.netOperatingProfit, 0);
+        const fleetMarginPercent = fleetTotalRevenue > 0 ? Math.round((fleetNetProfit / fleetTotalRevenue) * 100) : 0;
+
+        const handleShareAssetWhatsApp = (asset: typeof assetPnlReport[0]) => {
+          const partnersText = asset.partnerDistributions
+            .map((p) => `• ${p.partnerName} (${p.ownershipPercent}%): ₹${p.allocatedProfit.toLocaleString('en-IN')}`)
+            .join('\n');
+
+          const text = `🚜 *${settings?.companyName || 'ADRINO CONSTRUCTIONS'} - ASSET P&L REPORT*\n` +
+            `*Machine:* ${asset.machine.code} • ${asset.machine.name}\n` +
+            `*Site Location:* ${asset.machine.currentSite || 'Active Yard'}\n` +
+            `-----------------------------------\n` +
+            `• *Total Revenue:* ₹${asset.totalRevenue.toLocaleString('en-IN')}\n` +
+            `• *Fuel (Diesel):* ₹${asset.totalFuelCost.toLocaleString('en-IN')}\n` +
+            `• *Maintenance & Spares:* ₹${asset.totalMaintenanceCost.toLocaleString('en-IN')}\n` +
+            `• *EMI Paid:* ₹${asset.totalEmiPaid.toLocaleString('en-IN')}\n` +
+            `-----------------------------------\n` +
+            `*NET ASSET OPERATING PROFIT:* ₹${asset.netOperatingProfit.toLocaleString('en-IN')} (${asset.marginPercent}% Margin)\n\n` +
+            `*Partner Profit Allocation:*\n${partnersText}\n\n` +
+            `_Generated via Adrino Fleet & Heavy Machinery ERP_`;
+
+          const encoded = encodeURIComponent(text);
+          window.open(`https://wa.me/?text=${encoded}`, '_blank');
+        };
+
+        return (
+          <div className="space-y-4">
+            {/* Top Aggregate Fleet Operating Margin Hero */}
+            <div className="p-5 rounded-3xl bg-slate-900 border border-slate-800 text-white shadow-xl space-y-4">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-orange-400 flex items-center gap-1.5">
+                    <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
+                    Asset-Level Machinery P&L & Equity Distribution Engine
+                  </span>
+                  <h3 className="text-xl font-black mt-1">
+                    {lang === 'gu' ? 'મશીનવાર આવક, ખર્ચ અને નફા વહેંચણી' : lang === 'hi' ? 'मशीनवार आय, व्यय व लाभ बंटवारा' : 'Per-Machine Operating P&L & Profit Splits'}
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    {lang === 'gu' ? 'દરેક મશીન માટે ભાડું, ડીઝલ, મેન્ટેનન્સ અને લોન હપ્તા ગણીને ભાગીદારો વચ્ચે નફાની ચોક્કસ ગણતરી.' : 'Individual machinery revenue minus direct diesel, spares, and financing costs partitioned by partner equity.'}
+                  </p>
+                </div>
+
+                <div className="text-right shrink-0">
+                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Fleet Net Operating Margin</span>
+                  <span className={`text-2xl font-black font-mono ${fleetNetProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {formatCurrency(fleetNetProfit)}
+                  </span>
+                  <span className="block text-[10px] font-mono text-slate-400">
+                    {fleetMarginPercent}% overall margin
+                  </span>
+                </div>
+              </div>
+
+              {/* 4-KPI Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-800 text-xs">
+                <div className="p-3 rounded-2xl bg-slate-800/60 border border-slate-700/60">
+                  <span className="text-[10px] text-slate-400 uppercase font-bold block">Total Machine Revenue</span>
+                  <p className="text-base font-bold font-mono text-emerald-400 mt-0.5">{formatCurrency(fleetTotalRevenue)}</p>
+                </div>
+                <div className="p-3 rounded-2xl bg-slate-800/60 border border-slate-700/60">
+                  <span className="text-[10px] text-slate-400 uppercase font-bold block">Total Diesel & Fuel</span>
+                  <p className="text-base font-bold font-mono text-amber-400 mt-0.5">{formatCurrency(fleetTotalFuel)}</p>
+                </div>
+                <div className="p-3 rounded-2xl bg-slate-800/60 border border-slate-700/60">
+                  <span className="text-[10px] text-slate-400 uppercase font-bold block">Spares & Maintenance</span>
+                  <p className="text-base font-bold font-mono text-rose-400 mt-0.5">{formatCurrency(fleetTotalMaint)}</p>
+                </div>
+                <div className="p-3 rounded-2xl bg-slate-800/60 border border-slate-700/60">
+                  <span className="text-[10px] text-slate-400 uppercase font-bold block">EMI Financing Cost</span>
+                  <p className="text-base font-bold font-mono text-blue-400 mt-0.5">{formatCurrency(fleetTotalEmi)}</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Machine-by-Machine List */}
+            {assetPnlReport.length === 0 ? (
+              <div className="p-12 text-center text-slate-400 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800">
+                <Truck className="w-10 h-10 mx-auto text-slate-300 dark:text-slate-700 mb-2" />
+                <p className="text-xs font-bold">No machinery assets registered in the system.</p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {assetPnlReport.map((asset) => {
+                  const m = asset.machine;
+                  const isProfitable = asset.netOperatingProfit >= 0;
+
+                  return (
+                    <div
+                      key={m.id}
+                      className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4 text-slate-800 dark:text-slate-200"
+                    >
+                      {/* Asset Header */}
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-2xl bg-orange-50 dark:bg-orange-950/60 border border-orange-200 dark:border-orange-800/60 flex items-center justify-center shrink-0">
+                            <Truck className="w-5 h-5 text-orange-600 dark:text-orange-400" />
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono font-bold text-xs bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                                {m.code}
+                              </span>
+                              <h4 className="font-bold text-sm text-slate-900 dark:text-white">
+                                {m.name}
+                              </h4>
+                            </div>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                              {m.type} &middot; Site: <strong className="text-slate-700 dark:text-slate-300">{m.currentSite || 'Main Depot'}</strong>
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 self-end sm:self-auto">
+                          <button
+                            onClick={() => handleShareAssetWhatsApp(asset)}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 transition active:scale-95 shadow-xs"
+                            title="Share Asset P&L Report on WhatsApp"
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
+                            <span>WhatsApp Report</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Revenue, Costs & Operating Margin Grid */}
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
+                        <div className="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60">
+                          <span className="text-[10px] text-slate-500 uppercase font-bold block">Rental Revenue</span>
+                          <span className="text-sm font-bold font-mono text-emerald-600 dark:text-emerald-400">
+                            {formatCurrency(asset.totalRevenue)}
+                          </span>
+                        </div>
+                        <div className="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60">
+                          <span className="text-[10px] text-slate-500 uppercase font-bold block">Diesel Fuel</span>
+                          <span className="text-sm font-bold font-mono text-amber-600 dark:text-amber-400">
+                            -{formatCurrency(asset.totalFuelCost)}
+                          </span>
+                        </div>
+                        <div className="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60">
+                          <span className="text-[10px] text-slate-500 uppercase font-bold block">Maintenance</span>
+                          <span className="text-sm font-bold font-mono text-rose-600 dark:text-rose-400">
+                            -{formatCurrency(asset.totalMaintenanceCost)}
+                          </span>
+                        </div>
+                        <div className="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60">
+                          <span className="text-[10px] text-slate-500 uppercase font-bold block">Loan EMI Paid</span>
+                          <span className="text-sm font-bold font-mono text-blue-600 dark:text-blue-400">
+                            -{formatCurrency(asset.totalEmiPaid)}
+                          </span>
+                        </div>
+                        <div className={`col-span-2 sm:col-span-1 p-2.5 rounded-2xl border ${
+                          isProfitable
+                            ? 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-300'
+                            : 'bg-rose-50/80 dark:bg-rose-950/30 border-rose-300 dark:border-rose-800 text-rose-900 dark:text-rose-300'
+                        }`}>
+                          <span className="text-[10px] uppercase font-bold block opacity-80">Net Machine P&L</span>
+                          <span className="text-sm font-black font-mono">
+                            {formatCurrency(asset.netOperatingProfit)}
+                          </span>
+                          <span className="block text-[9px] font-bold mt-0.5 opacity-75">
+                            {asset.marginPercent}% Operating Margin
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Partner Distribution Breakdown */}
+                      <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/60 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            Partner Net Dividend Allocation for {m.code}
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            Partitioned by Partner Ownership %
+                          </span>
+                        </div>
+
+                        {asset.partnerDistributions.length === 0 ? (
+                          <p className="text-xs text-slate-400 italic">No partners configured. Go to the "Partner Equity" tab to add partners.</p>
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                            {asset.partnerDistributions.map((p) => (
+                              <div
+                                key={p.partnerId}
+                                className="flex items-center justify-between p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs"
+                              >
+                                <div>
+                                  <p className="font-bold text-slate-900 dark:text-white">{p.partnerName}</p>
+                                  <span className="text-[10px] text-slate-400 font-mono">
+                                    Equity: {p.ownershipPercent}%
+                                  </span>
+                                </div>
+                                <div className="text-right">
+                                  <span className="text-[9px] text-slate-400 uppercase font-semibold block">Share</span>
+                                  <span className={`font-mono font-bold text-xs ${p.allocatedProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                                    {formatCurrency(p.allocatedProfit)}
+                                  </span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Record Partner Draw Modal */}
       {isDrawModalOpen && selectedPartnerForDraw && (
@@ -1248,6 +1584,19 @@ export const LoansPartnerEquity: React.FC<Props> = ({
           }
         }}
         onClose={() => setDeletePartnerTarget(null)}
+      />
+
+      {/* Partner Capital Passbook (ખાતાવહી) & Statement Modal */}
+      <PartnerCapitalStatementModal
+        isOpen={!!selectedPartnerForStatement}
+        onClose={() => setSelectedPartnerForStatement(null)}
+        partner={selectedPartnerForStatement}
+        settings={settings || ({ companyName: 'Master Machinery' } as any)}
+        lang={lang}
+        netProfit={netProfit}
+        partnerMaintenanceExpenses={partnerMaintenanceExpenses}
+        ledger={ledger}
+        onRecordPartnerDraw={onRecordPartnerDraw}
       />
     </div>
   );

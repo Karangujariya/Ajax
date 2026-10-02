@@ -4,6 +4,7 @@ import {
   LayoutGrid,
   Truck,
   BookOpen,
+  Scale,
   Building,
   FolderOpen,
   Wrench,
@@ -74,8 +75,13 @@ export const ModernSidebar: React.FC<ModernSidebarProps> = ({
     },
     {
       id: 'ledger',
-      label: settings.customAliases?.ledger || getTranslation(lang, 'ledger') || 'Master Ledger',
+      label: settings.customAliases?.ledger || (lang === 'gu' ? 'માસ્ટર કેશ ફ્લો / ખાતાવહી' : 'Master Cash Flow'),
       icon: BookOpen,
+    },
+    {
+      id: '50_50_partnership',
+      label: settings.customAliases?.partnershipLedger || (lang === 'gu' ? '૫૦/૫૦ ભાગીદારી' : '50/50 Partnership'),
+      icon: Scale,
     },
     {
       id: 'contracts',
@@ -94,12 +100,17 @@ export const ModernSidebar: React.FC<ModernSidebarProps> = ({
     },
     {
       id: 'loans_equity',
-      label: settings.customAliases?.loansAndEquity || (lang === 'gu' ? 'લોન, EMI અને ભાગીદારી' : lang === 'hi' ? 'लोન, EMI व साझेदारी' : 'Loans, EMI & Partner Hub'),
+      label: settings.customAliases?.loansAndEquity || (lang === 'gu' ? 'મશીનરી લોન અને EMI હબ' : lang === 'hi' ? 'मशीनरी ऋण व EMI' : 'Machinery Loans & EMI Hub'),
       icon: Landmark,
     },
   ];
 
-  const activeIndex = navItems.findIndex((item) => item.id === activeTab || (activeTab === 'emi_ledger' && item.id === 'loans_equity'));
+  const activeIndex = navItems.findIndex(
+    (item) =>
+      item.id === activeTab ||
+      (activeTab === 'emi_ledger' && item.id === 'loans_equity') ||
+      ((activeTab === '50_50_partnership' || activeTab === 'partnership' || activeTab === 'partnership_ledger') && item.id === '50_50_partnership')
+  );
   const hasActiveItem = activeIndex !== -1;
 
   return (

@@ -13,7 +13,10 @@ import {
   MaintenanceJobCard,
   SparePart,
   LedgerScope,
+  PartnershipLedgerEntry,
+  PartnerMaintenanceExpense,
 } from '../types/erp';
+import { PartnershipLedgerView } from './PartnershipLedgerView';
 import { PrintableCompanyLogo } from './PrintableCompanyLogo';
 import {
   formatCurrency,
@@ -84,6 +87,19 @@ interface Props {
   onViewReceipt?: (tx: LedgerTransaction) => void;
   globalSearch: string;
   pendingAction?: { action: string; timestamp: number } | null;
+  // 50/50 Partnership & Maintenance Cash Flow
+  partnershipLedger?: PartnershipLedgerEntry[];
+  onSavePartnershipLedger?: (entries: PartnershipLedgerEntry[]) => void;
+  partnerMaintenanceExpenses?: PartnerMaintenanceExpense[];
+  onAddPartnerMaintenanceExpense?: (expense: PartnerMaintenanceExpense) => void;
+  onUpdatePartnerMaintenanceExpense?: (expense: PartnerMaintenanceExpense) => void;
+  onDeletePartnerMaintenanceExpense?: (id: string) => void;
+  onSettlePartnerSplit?: (
+    expenseId: string,
+    splitId: string,
+    settlementData: any
+  ) => void;
+  initialScope?: LedgerScope;
 }
 
 export const MasterLedger: React.FC<Props> = ({
@@ -104,18 +120,30 @@ export const MasterLedger: React.FC<Props> = ({
   onViewReceipt,
   globalSearch,
   pendingAction,
+  partnershipLedger = [],
+  onSavePartnershipLedger,
+  partnerMaintenanceExpenses = [],
+  onAddPartnerMaintenanceExpense,
+  onUpdatePartnerMaintenanceExpense,
+  onDeletePartnerMaintenanceExpense,
+  onSettlePartnerSplit,
+  initialScope,
 }) => {
   // Active Ledger Mode
-  const [activeScope, setActiveScope] = useState<LedgerScope>('ALL');
+  const [activeScope, setActiveScope] = useState<LedgerScope>(initialScope || 'ALL');
   const [selectedEntityId, setSelectedEntityId] = useState<string>('ALL');
+
+  useEffect(() => {
+    if (initialScope) {
+      setActiveScope(initialScope);
+    }
+  }, [initialScope]);
 
   // Modal & Print States
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isVoucherPrintModalOpen, setIsVoucherPrintModalOpen] = useState(false);
   const [selectedVoucherForPrint, setSelectedVoucherForPrint] = useState<LedgerTransaction | null>(null);
-  const [isStatementModalOpen, setIsStatementModalOpen] = useState(false);
   const [isExportingVoucherPdf, setIsExportingVoucherPdf] = useState(false);
-  const [isExportingStatementPdf, setIsExportingStatementPdf] = useState(false);
 
   // Voucher Proof Viewer Modal
   const [selectedVoucherForProof, setSelectedVoucherForProof] = useState<LedgerTransaction | null>(null);
@@ -159,16 +187,38 @@ export const MasterLedger: React.FC<Props> = ({
   const [activeDatePreset, setActiveDatePreset] = useState<string>('ALL');
   const datePickerRef = useRef<HTMLDivElement>(null);
 
-  // Category group filter type & matcher (Supports EMI, Salary, Rent, Transportation, Fuel, Partners)
+  // Category group filter type & matcher (Supports 50/50 Partnership, EMI, Salary, Rent, Transportation, Fuel, Partners)
   const [categoryGroup, setCategoryGroup] = useState<
-    'ALL' | 'EMI' | 'SALARY' | 'RENT' | 'TRANSPORTATION' | 'FUEL' | 'PARTNER'
+    'ALL' | 'PARTNERSHIP' | 'EMI' | 'SALARY' | 'RENT' | 'TRANSPORTATION' | 'FUEL' | 'PARTNER'
   >('ALL');
 
   const matchesCategoryGroupFilter = (
     category: string | undefined,
-    group: 'ALL' | 'EMI' | 'SALARY' | 'RENT' | 'TRANSPORTATION' | 'FUEL' | 'PARTNER'
+    group: 'ALL' | 'PARTNERSHIP' | 'EMI' | 'SALARY' | 'RENT' | 'TRANSPORTATION' | 'FUEL' | 'PARTNER',
+    tx?: LedgerTransaction
   ): boolean => {
     if (group === 'ALL') return true;
+    if (group === 'PARTNERSHIP') {
+      if (tx) {
+        if (
+          tx.partyType === 'partner' ||
+          (tx.partyName && (tx.partyName.toLowerCase().includes('karan') || tx.partyName.toLowerCase().includes('jayesh') || tx.partyName.toLowerCase().includes('50/50'))) ||
+          (tx.serialRef && (tx.serialRef.includes('50-50') || tx.serialRef.startsWith('PLV-'))) ||
+          (tx.id && tx.id.startsWith('tx-plv-'))
+        ) {
+          return true;
+        }
+      }
+      if (!category) return false;
+      const c = category.toLowerCase().trim();
+      return (
+        c.includes('partner') ||
+        c.includes('50/50') ||
+        c.includes('ભાગીદારી') ||
+        c.includes('split') ||
+        c.includes('settlement')
+      );
+    }
     if (!category) return false;
     const c = category.toLowerCase().trim();
     switch (group) {
@@ -231,8 +281,9 @@ export const MasterLedger: React.FC<Props> = ({
 
   // Group metrics for fast category tabs
   const categoryGroupMetrics = useMemo(() => {
-    const groups: Array<'ALL' | 'EMI' | 'SALARY' | 'RENT' | 'TRANSPORTATION' | 'FUEL' | 'PARTNER'> = [
+    const groups: Array<'ALL' | 'PARTNERSHIP' | 'EMI' | 'SALARY' | 'RENT' | 'TRANSPORTATION' | 'FUEL' | 'PARTNER'> = [
       'ALL',
+      'PARTNERSHIP',
       'EMI',
       'SALARY',
       'RENT',
@@ -242,6 +293,7 @@ export const MasterLedger: React.FC<Props> = ({
     ];
     const metrics: Record<string, { count: number; totalAmount: number }> = {
       ALL: { count: ledger.length, totalAmount: ledger.reduce((sum, tx) => sum + (tx.amount || 0), 0) },
+      PARTNERSHIP: { count: 0, totalAmount: 0 },
       EMI: { count: 0, totalAmount: 0 },
       MAINTENANCE: { count: 0, totalAmount: 0 },
       SALARY: { count: 0, totalAmount: 0 },
@@ -253,7 +305,7 @@ export const MasterLedger: React.FC<Props> = ({
 
     ledger.forEach((tx) => {
       groups.forEach((g) => {
-        if (g !== 'ALL' && matchesCategoryGroupFilter(tx.category, g)) {
+        if (g !== 'ALL' && matchesCategoryGroupFilter(tx.category, g, tx)) {
           metrics[g].count += 1;
           metrics[g].totalAmount += tx.amount || 0;
         }
@@ -511,20 +563,6 @@ export const MasterLedger: React.FC<Props> = ({
     }
   };
 
-  const handleSaveStatementPdf = async () => {
-    if (isExportingStatementPdf) return;
-    setIsExportingStatementPdf(true);
-    try {
-      const scopeName = scopesList.find((s) => s.id === activeScope)?.label || 'Statement';
-      const fileName = `Statement_${scopeName.replace(/\s+/g, '_')}_${new Date().toISOString().split('T')[0]}.pdf`;
-      await exportElementToPdf('statement-print-area', fileName);
-    } catch (err) {
-      console.error('Failed to export statement PDF:', err);
-    } finally {
-      setIsExportingStatementPdf(false);
-    }
-  };
-
   const activeSearch = searchQuery || globalSearch;
 
   // Extract unique parties/vendors from ledger & existing modules for vendor ledger
@@ -595,6 +633,18 @@ export const MasterLedger: React.FC<Props> = ({
 
       // Scope filtering
       switch (activeScope) {
+        case 'PARTNERSHIP_50_50':
+          if (
+            tx.partyType !== 'partner' &&
+            !tx.partyName.toLowerCase().includes('karan') &&
+            !tx.partyName.toLowerCase().includes('jayesh') &&
+            !tx.category.toLowerCase().includes('partner') &&
+            !tx.serialRef.includes('50-50')
+          ) {
+            return false;
+          }
+          break;
+
         case 'MACHINES':
           if (selectedEntityId !== 'ALL') {
             if (tx.machineId !== selectedEntityId) return false;
@@ -738,7 +788,7 @@ export const MasterLedger: React.FC<Props> = ({
       }
 
       // Dropdown & Category Group filters
-      if (categoryGroup !== 'ALL' && !matchesCategoryGroupFilter(tx.category, categoryGroup)) return false;
+      if (categoryGroup !== 'ALL' && !matchesCategoryGroupFilter(tx.category, categoryGroup, tx)) return false;
       if (filterType !== 'ALL' && tx.type !== filterType) return false;
       if (filterMode !== 'ALL' && tx.paymentMode !== filterMode) return false;
       if (filterCategory !== 'ALL' && tx.category?.trim().toLowerCase() !== filterCategory.trim().toLowerCase()) return false;
@@ -896,6 +946,12 @@ export const MasterLedger: React.FC<Props> = ({
     desc: string;
   }[] = [
     { id: 'ALL', label: 'Master Cashbook', icon: BookOpen, desc: 'All Journal & Cash Entries' },
+    {
+      id: 'PARTNERSHIP_50_50',
+      label: settings?.customAliases?.partnershipLedger || (lang === 'gu' ? '૫૦/૫૦ ભાગીદારી' : '50/50 Partnership'),
+      icon: Scale,
+      desc: lang === 'gu' ? '૫૦/૫૦ સંયુક્ત આવક, ખર્ચ અને સરભર પતાવટ' : '50/50 Joint Inflow, Expenses & Settlements',
+    },
     { id: 'MACHINES', label: 'Machine P&L', icon: Truck, desc: 'Revenue, Fuel, Maintenance & ROI' },
     { id: 'CLIENTS', label: 'Client Statements', icon: Building, desc: 'Debtor Invoices & Receipts' },
     { id: 'FUEL', label: 'Fuel & Bowser', icon: Fuel, desc: 'Diesel Procurement & Dispensing' },
@@ -1173,7 +1229,7 @@ _Adrino ERP Master Accounting Cashbook_`;
       partyPhone: phone,
       date: formatDate(new Date().toISOString()),
       formattedText: text,
-      onPrint: () => setIsStatementModalOpen(true),
+      onPrint: () => window.print(),
     });
     setIsShareModalOpen(true);
   };
@@ -1304,7 +1360,7 @@ _Adrino ERP Master Accounting Cashbook_`;
 
       {/* 2. SUB-LEDGER SCOPE NAVIGATION STRIP */}
       <div className="bg-slate-900 dark:bg-black border border-slate-800 rounded-[2rem] p-2.5 shadow-sm w-full max-w-full min-w-0 overflow-hidden">
-        <div className="w-full max-w-full min-w-0 flex overflow-x-auto pb-1 scrollbar-none gap-1.5 sm:grid sm:grid-cols-5 lg:grid-cols-10">
+        <div className="w-full max-w-full min-w-0 flex overflow-x-auto pb-1 scrollbar-none gap-1.5 sm:grid sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-12">
           {scopesList.map((scope) => {
             const Icon = scope.icon;
             const isActive = activeScope === scope.id;
@@ -1331,20 +1387,42 @@ _Adrino ERP Master Accounting Cashbook_`;
         </div>
       </div>
 
-      {/* 2.5 CATEGORY QUICK-FILTER STRIP (Categorizes EMI, Maintenance, Salary, Rent, Transportation, Fuel, Partners) */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-[2rem] p-3.5 shadow-xs">
-        <div className="flex items-center justify-between px-1 mb-2">
-          <span className="text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-            <Tag className="w-3.5 h-3.5 text-orange-500" />
-            Transaction Categories
-          </span>
-          <span className="text-[11px] text-slate-400 font-medium">
-            {ledger.length} Total Classified Vouchers
-          </span>
+      {/* 2.5 Scope Body: If PARTNERSHIP_50_50, render PartnershipLedgerView directly; otherwise render general cashbook */}
+      {activeScope === 'PARTNERSHIP_50_50' ? (
+        <div className="space-y-4">
+          <PartnershipLedgerView
+            entries={partnershipLedger}
+            lang={lang}
+            onSaveEntries={onSavePartnershipLedger}
+            partnerMaintenanceExpenses={partnerMaintenanceExpenses}
+            partners={partners}
+            machines={machines}
+            settings={settings}
+            ledger={ledger}
+            onAddPartnerMaintenanceExpense={onAddPartnerMaintenanceExpense}
+            onUpdatePartnerMaintenanceExpense={onUpdatePartnerMaintenanceExpense}
+            onDeletePartnerMaintenanceExpense={onDeletePartnerMaintenanceExpense}
+            onSettlePartnerSplit={onSettlePartnerSplit}
+            pendingAction={pendingAction}
+          />
         </div>
+      ) : (
+        <>
+          {/* 2.5 CATEGORY QUICK-FILTER STRIP (Categorizes EMI, Maintenance, Salary, Rent, Transportation, Fuel, Partners) */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-[2rem] p-3.5 shadow-xs">
+            <div className="flex items-center justify-between px-1 mb-2">
+              <span className="text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                <Tag className="w-3.5 h-3.5 text-orange-500" />
+                Transaction Categories
+              </span>
+              <span className="text-[11px] text-slate-400 font-medium">
+                {ledger.length} Total Classified Vouchers
+              </span>
+            </div>
         <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-1">
           {[
             { id: 'ALL', label: 'All Transactions', icon: BookOpen, count: categoryGroupMetrics.ALL.count },
+            { id: 'PARTNERSHIP', label: lang === 'gu' ? '૫૦/૫૦ ભાગીદારી' : '50/50 Partnership', icon: Scale, count: categoryGroupMetrics.PARTNERSHIP?.count || 0 },
             { id: 'EMI', label: 'EMI & Loans', icon: Landmark, count: categoryGroupMetrics.EMI.count },
             { id: 'SALARY', label: 'Salary & Driver Wages', icon: Users, count: categoryGroupMetrics.SALARY.count },
             { id: 'RENT', label: 'Rental & Yard Hire', icon: Building, count: categoryGroupMetrics.RENT.count },
@@ -1381,6 +1459,30 @@ _Adrino ERP Master Accounting Cashbook_`;
             );
           })}
         </div>
+
+        {categoryGroup === 'PARTNERSHIP' && (
+          <div className="mt-2.5 p-2.5 px-3.5 rounded-xl bg-gradient-to-r from-orange-500/10 via-amber-500/5 to-transparent border border-orange-500/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              <Scale className="w-4 h-4 text-orange-500 shrink-0" />
+              <span className="text-slate-700 dark:text-slate-300 font-medium">
+                {lang === 'gu'
+                  ? '૫૦/૫૦ ભાગીદારી અને મેન્ટેનન્સ વાઉચર્સ માસ્ટર કેશ ફ્લોમાં સિંક થયેલા છે.'
+                  : '50/50 Partnership & Maintenance vouchers are consolidated directly into Master Cash Flow.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveScope('PARTNERSHIP_50_50');
+                setSelectedEntityId('ALL');
+              }}
+              className="px-3 py-1 bg-orange-500 hover:bg-orange-600 text-white rounded-lg font-bold text-xs transition shrink-0 flex items-center gap-1.5 shadow-sm"
+            >
+              <Scale className="w-3.5 h-3.5" />
+              <span>{lang === 'gu' ? '૫૦/૫૦ સંપૂર્ણ ખાતાવહી જુઓ →' : 'Open Full 50/50 Ledger →'}</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* 3. SUB-LEDGER ENTITY FILTER BAR & ACTION CONTROLS */}
@@ -1776,14 +1878,6 @@ _Adrino ERP Master Accounting Cashbook_`;
             >
               <Download className="w-3.5 h-3.5" />
               <span>CSV</span>
-            </button>
-
-            <button
-              onClick={() => setIsStatementModalOpen(true)}
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold shadow-sm transition"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Statement</span>
             </button>
           </div>
         </div>
@@ -2384,6 +2478,8 @@ _Adrino ERP Master Accounting Cashbook_`;
           </table>
         </div>
       </div>
+        </>
+      )}
 
       {/* 5. Add / Record Cashbook Voucher Modal */}
       {isModalOpen && (
@@ -2820,165 +2916,6 @@ _Adrino ERP Master Accounting Cashbook_`;
               >
                 <Printer className="w-4 h-4" />
                 Print Voucher
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 7. Comprehensive Statement of Account Print Modal */}
-      {isStatementModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 overflow-y-auto">
-          <div className="bg-white border border-slate-300 rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl">
-            <div className="flex items-center justify-between px-6 py-3 bg-slate-900 text-white">
-              <span className="text-xs font-bold uppercase tracking-wider">
-                Print Statement of Account ({scopesList.find((s) => s.id === activeScope)?.label})
-              </span>
-              <button
-                onClick={() => setIsStatementModalOpen(false)}
-                className="text-slate-400 hover:text-white"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="p-8 space-y-6 text-slate-900 bg-white" id="statement-print-area" data-print-sheet="true">
-              <div className="border-b-2 border-slate-900 pb-4 flex justify-between items-start">
-                <div className="flex items-center gap-3">
-                  <PrintableCompanyLogo
-                    logoUrl={settings.logoUrl}
-                    alt="Company Logo"
-                    className="w-20 h-20 sm:w-24 sm:h-24 rounded-lg border border-slate-200 p-1 bg-white shrink-0"
-                    fallbackVariant="badge"
-                  />
-                  <div>
-                    <h2 className="text-xl font-black uppercase text-slate-900">
-                      {settings.companyName || 'Adrino Constructions'}
-                    </h2>
-                    <p className="text-xs text-slate-600">{settings.address}</p>
-                    <p className="text-[11px] text-slate-500 font-mono">
-                      GSTIN: {settings.gstin} | Phone: {settings.phone}
-                    </p>
-                  </div>
-                </div>
-                <div className="text-right">
-                  <h3 className="text-sm font-bold uppercase text-orange-600">
-                    STATEMENT OF ACCOUNT
-                  </h3>
-                  <p className="text-xs text-slate-600 font-bold mt-1">
-                    Scope: {scopesList.find((s) => s.id === activeScope)?.label}
-                    {filterCategory !== 'ALL' && ` • Category: ${filterCategory}`}
-                  </p>
-                  {(dateRange.start || dateRange.end) && (
-                    <p className="text-[11px] text-slate-600 font-medium">
-                      Period: {dateRange.start ? formatDate(dateRange.start, lang) : 'Beginning'} to {dateRange.end ? formatDate(dateRange.end, lang) : 'Current'}
-                    </p>
-                  )}
-                  <p className="text-[11px] text-slate-500 font-mono">
-                    Generated: {formatDate(new Date().toISOString())}
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs">
-                <div>
-                  <span className="text-slate-500 block uppercase font-bold text-[10px]">
-                    Total Debit
-                  </span>
-                  <span className="text-base font-bold font-mono text-emerald-700">
-                    {formatCurrency(scopeMetrics.totalDebit)}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-500 block uppercase font-bold text-[10px]">
-                    Total Credit
-                  </span>
-                  <span className="text-base font-bold font-mono text-rose-700">
-                    {formatCurrency(scopeMetrics.totalCredit)}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-500 block uppercase font-bold text-[10px]">
-                    Closing Net Balance
-                  </span>
-                  <span className="text-base font-bold font-mono text-slate-900">
-                    {formatCurrency(scopeMetrics.netBalance)}
-                  </span>
-                </div>
-              </div>
-
-              <div className="border border-slate-200 rounded-lg overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-100 font-bold text-[10px] text-slate-700 uppercase">
-                    <tr>
-                      <th className="p-2.5">Date</th>
-                      <th className="p-2.5">Serial</th>
-                      <th className="p-2.5">Party / Particulars</th>
-                      <th className="p-2.5 text-right">Debit (₹)</th>
-                      <th className="p-2.5 text-right">Credit (₹)</th>
-                      <th className="p-2.5 text-right">Balance</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {transactionsWithRunningBalance.map((tx) => (
-                      <tr key={tx.id}>
-                        <td className="p-2 text-slate-600">{formatDate(tx.date)}</td>
-                        <td className="p-2 font-mono font-bold text-orange-600">{tx.serialRef}</td>
-                        <td className="p-2 font-medium">{tx.partyName}</td>
-                        <td className="p-2 text-right font-mono font-bold text-emerald-700">
-                          {(tx as any).computedDebit > 0 ? formatCurrency((tx as any).computedDebit) : '-'}
-                        </td>
-                        <td className="p-2 text-right font-mono font-bold text-rose-700">
-                          {(tx as any).computedCredit > 0 ? formatCurrency((tx as any).computedCredit) : '-'}
-                        </td>
-                        <td className="p-2 text-right font-mono font-bold text-slate-900">
-                          {formatCurrency(tx.runningBalance)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="pt-6 flex justify-between items-end text-xs text-slate-500">
-                <p>This is a system generated statement of account from ARGO Master Ledger.</p>
-                <div className="text-right">
-                  <p className="font-bold text-slate-800">For {settings.companyName}</p>
-                  <p className="mt-8 font-semibold">Authorized Signatory</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="p-4 bg-slate-100 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2.5">
-              <button
-                onClick={() => setIsStatementModalOpen(false)}
-                className="px-4 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
-              >
-                Close
-              </button>
-              <button
-                onClick={handleSaveStatementPdf}
-                disabled={isExportingStatementPdf}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow transition"
-              >
-                {isExportingStatementPdf ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Generating PDF...
-                  </>
-                ) : (
-                  <>
-                    <Download className="w-4 h-4" />
-                    Save PDF
-                  </>
-                )}
-              </button>
-              <button
-                onClick={() => window.print()}
-                className="px-5 py-2 bg-orange-500 hover:bg-orange-600 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow"
-              >
-                <Printer className="w-4 h-4" />
-                Print Statement
               </button>
             </div>
           </div>

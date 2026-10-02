@@ -19,6 +19,7 @@ import {
   Zap,
   CheckCircle2,
   FileSpreadsheet,
+  Scale,
   Settings
 } from 'lucide-react';
 import { CompanySettings, Language, ERPState } from '../types/erp';
@@ -96,7 +97,8 @@ export const MobileNavDrawer: React.FC<Props> = ({
     {
       category: lang === 'gu' ? 'નાણાકીય ખાતાવહી અને બિલિંગ' : lang === 'hi' ? 'वित्तीय बही व बिलिंग' : 'Financial Ledger & Invoicing',
       items: [
-        { id: 'ledger', label: lang === 'gu' ? 'મુખ્ય રોકડમેળ / ખાતાવહી' : lang === 'hi' ? 'मास्टर रोकड़ बही' : 'Master Cashbook', icon: BookOpen, count: ledgerCount },
+        { id: 'ledger', label: lang === 'gu' ? 'માસ્ટર કેશ ફ્લો / ખાતાવહી' : lang === 'hi' ? 'मास्टर कैश फ्लो व बही' : 'Master Cash Flow', icon: BookOpen, count: ledgerCount },
+        { id: '50_50_partnership', label: lang === 'gu' ? '૫૦/૫૦ ભાગીદારી' : lang === 'hi' ? '50/50 साझेदारी' : '50/50 Partnership', icon: Scale, badge: '50/50' },
         { id: 'contracts', label: lang === 'gu' ? 'ગ્રાહક કરાર અને બિલ' : lang === 'hi' ? 'ग्राहक अनुबंध व बिलिंग' : 'Contracts & Invoices', icon: Building, count: contractsCount },
         { id: 'vault', label: lang === 'gu' ? 'દસ્તાવેજ વોલ્ટ અને પુરાવા' : lang === 'hi' ? 'दस्तावेज़ वॉल्ट व रसीदें' : 'Document Vault & Proofs', icon: FolderOpen, badge: 'GST/Audit' },
       ],
@@ -108,11 +110,11 @@ export const MobileNavDrawer: React.FC<Props> = ({
       ],
     },
     {
-      category: lang === 'gu' ? 'મૂડી, લોન અને ભાગીદારી' : lang === 'hi' ? 'पूंजी, ऋण व साझेदारी' : 'Capital, Finance & Partners',
+      category: lang === 'gu' ? 'મૂડી અને ફાઇનાન્સ' : lang === 'hi' ? 'पूंजी व वित्त' : 'Capital & Machinery Finance',
       items: [
         { 
           id: 'loans_equity', 
-          label: lang === 'gu' ? 'લોન, EMI અને ભાગીદારી ખાતાવહી' : lang === 'hi' ? 'ऋण, EMI व पार्टनर बही' : 'Loans, EMI & Partner Hub', 
+          label: lang === 'gu' ? 'મશીનરી લોન અને EMI હબ' : lang === 'hi' ? 'मशीनरी ऋण व EMI हब' : 'Machinery Loans & EMI Hub', 
           icon: Landmark 
         },
       ],

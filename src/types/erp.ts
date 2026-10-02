@@ -396,6 +396,9 @@ export interface AssetLoanEMI {
   voucherName?: string;
   voucherType?: string;
   voucherSize?: number;
+  nocNumber?: string;
+  closureDate?: string;
+  foreclosureAmount?: number;
 }
 
 export type AssetLoan = AssetLoanEMI;
@@ -525,6 +528,7 @@ export interface PartnerMaintenanceExpense {
 
 export type LedgerScope = 
   | 'ALL'
+  | 'PARTNERSHIP_50_50'
   | 'MACHINES'
   | 'CLIENTS'
   | 'FUEL'
@@ -747,7 +751,9 @@ export interface AssetCategoryBudget {
 
 export interface PartnershipLedgerEntry {
   id: string;
-  type: 'Expense' | 'Settlement';
+  voucherNumber?: string;
+  serialRef?: string;
+  type: 'Expense' | 'Settlement' | 'Income';
   date: string;
   description?: string;
   amount: number;
@@ -755,9 +761,27 @@ export interface PartnershipLedgerEntry {
   payer?: 'Karan' | 'Jayeshbhai' | string;
   receiver?: 'Karan' | 'Jayeshbhai' | string;
   paymentMethod: 'UPI' | 'Cash' | 'Bank Transfer' | string;
+  referenceNo?: string;
+  machineId?: string;
+  machineCode?: string;
+  status?: 'DRAFT' | 'APPROVED';
   receipt?: string | null;
   receiptType?: string | null;
+  receiptName?: string | null;
+  receiptSize?: number | null;
+  category?: string;
+  narration?: string;
+  lineItems?: Array<{
+    id: string;
+    description: string;
+    amount: number;
+    type: 'DEBIT' | 'CREDIT';
+  }>;
   remarks?: string;
+  syncedToMasterLedger?: boolean;
+  masterLedgerTxId?: string;
+  source?: 'partnership' | 'master_cashbook';
+  settledBatchId?: string;
 }
 
 export interface ERPState {

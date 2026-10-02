@@ -525,7 +525,12 @@ export const SecurityBrandingModal: React.FC<Props> = ({
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => {
+                try {
+                  sessionStorage.removeItem('demo_bypass_user');
+                } catch (e) {}
                 signOut(auth).then(() => {
+                  window.location.reload();
+                }).catch(() => {
                   window.location.reload();
                 });
               }}

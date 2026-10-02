@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
-import { db } from './lib/firebase';
+import { db, auth } from './lib/firebase';
+import { onAuthStateChanged, User } from 'firebase/auth';
 import { performCloudBackup } from './lib/backupService';
 import {
   ERPState,
@@ -21,7 +22,8 @@ import {
   AssetCategoryBudget,
   PartnerMaintenanceExpense,
   PartnerSettlementPayment,
-  PartnershipLedgerEntry
+  PartnershipLedgerEntry,
+  LedgerScope
 } from './types/erp';
 import { initialERPData } from './data/mockInitialData';
 import { SplashAnimation } from './components/SplashAnimation';
@@ -60,6 +62,7 @@ import {
   CreditCard,
   QrCode,
   Target,
+  Scale,
   FolderOpen
 } from 'lucide-react';
 
@@ -94,9 +97,29 @@ export const App: React.FC = () => {
   const [showSplash, setShowSplash] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
 
+  // Authentication State tracking inside App to conditionally bypass Firestore when unauthenticated (Demo Bypass Mode)
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [isAuthLoaded, setIsAuthLoaded] = useState(false);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (usr) => {
+      setCurrentUser(usr);
+      setIsAuthLoaded(true);
+    });
+    return () => unsubscribe();
+  }, []);
+
   // Cloud Sync State
   const [data, setData] = useState<ERPState>(() => {
     try {
+      // One-time migration: wipe any cached browser entries to start completely fresh
+      const clearedFlag = localStorage.getItem('argo_erp_v2_all_cleared');
+      if (clearedFlag !== 'true') {
+        localStorage.removeItem('argo_erp_master_v1');
+        localStorage.setItem('argo_erp_v2_all_cleared', 'true');
+        return sanitizeERPData(initialERPData);
+      }
+
       const saved = localStorage.getItem('argo_erp_master_v1');
       if (saved) return sanitizeERPData(JSON.parse(saved));
     } catch (e) { console.error('Error loading local state:', e); }
@@ -106,8 +129,19 @@ export const App: React.FC = () => {
   const [isSyncing, setIsSyncing] = useState(false);
   const isInitialMount = useRef(true);
 
-  // Firestore Live Real-time Auto-Sync Listener
+  // Firestore Live Real-time Auto-Sync Listener (only runs for authenticated Google Accounts)
   useEffect(() => {
+    if (!isAuthLoaded) return;
+
+    const isRealAuth = !!currentUser;
+    const isDemoBypass = !!sessionStorage.getItem('demo_bypass_user');
+
+    if (!isRealAuth || isDemoBypass) {
+      console.log('[AI Studio] Local Demo/Offline Mode detected. Bypassing Firestore database listener.');
+      setIsDataLoaded(true);
+      return;
+    }
+
     const docRef = doc(db, 'erp', 'master_v1');
     const unsubscribe = onSnapshot(
       docRef,
@@ -124,7 +158,9 @@ export const App: React.FC = () => {
         } else {
           // Initialize remote database on first connect
           const cleanInitial = JSON.parse(JSON.stringify(sanitizeERPData(initialERPData)));
-          setDoc(docRef, cleanInitial, { merge: true }).catch(console.error);
+          setDoc(docRef, cleanInitial, { merge: true }).catch((err) => {
+            console.error('Failed to initialize remote schema:', err);
+          });
         }
         setIsDataLoaded(true);
         setIsSyncing(false);
@@ -136,7 +172,7 @@ export const App: React.FC = () => {
       }
     );
     return () => unsubscribe();
-  }, []);
+  }, [isAuthLoaded, currentUser]);
 
   // Auto-synchronous: automatically syncs every state change to Firestore and localStorage
   useEffect(() => {
@@ -149,6 +185,15 @@ export const App: React.FC = () => {
       localStorage.setItem('argo_erp_master_v1', JSON.stringify(data));
     } catch (e) {
       console.error('Error persisting state to localStorage:', e);
+    }
+
+    // Check if real authentication is loaded and active
+    const isRealAuth = !!currentUser;
+    const isDemoBypass = !!sessionStorage.getItem('demo_bypass_user');
+
+    if (!isAuthLoaded || !isRealAuth || isDemoBypass) {
+      // In Demo Bypass or unauthenticated state, skip remote writing to prevent write-permission errors
+      return;
     }
 
     setIsSyncing(true);
@@ -170,7 +215,7 @@ export const App: React.FC = () => {
     }, 400);
 
     return () => clearTimeout(syncTimeout);
-  }, [data]);
+  }, [data, isAuthLoaded, currentUser]);
 
   // Automated Daily Cloud Backup
   useEffect(() => {
@@ -234,6 +279,7 @@ export const App: React.FC = () => {
   }, [data.settings.theme, data.settings.syncThemeToCloud]);
 
   const [activeTab, setActiveTab] = useState<string>('overview');
+  const [ledgerInitialScope, setLedgerInitialScope] = useState<LedgerScope | undefined>(undefined);
   const [lang, setLangState] = useState<Language>(() => data.settings.language || getActiveLanguage() || 'gu');
   const [globalSearch, setGlobalSearch] = useState<string>('');
   const [isBottomNavVisible, setIsBottomNavVisible] = useState<boolean>(true);
@@ -1489,10 +1535,72 @@ export const App: React.FC = () => {
   };
 
   const handleSavePartnershipLedger = (entries: PartnershipLedgerEntry[]) => {
-    setData((prev) => ({
-      ...prev,
-      partnershipLedger: entries,
-    }));
+    setData((prev) => {
+      let updatedLedger = [...prev.ledger];
+
+      // Set of approved entry IDs
+      const approvedIds = new Set(
+        entries.filter((e) => e.status !== 'DRAFT').map((e) => e.id)
+      );
+
+      // Clean up transactions for deleted or draft partnership vouchers
+      updatedLedger = updatedLedger.filter((tx) => {
+        if (tx.id.startsWith('tx-plv-')) {
+          const entryId = tx.id.replace('tx-plv-', '');
+          return approvedIds.has(entryId);
+        }
+        return true;
+      });
+
+      // Synchronize all approved partnership entries into master ledger
+      entries.forEach((entry) => {
+        if (entry.status === 'DRAFT') return;
+
+        const txId = entry.masterLedgerTxId || `tx-plv-${entry.id}`;
+        const voucherNum = entry.voucherNumber || entry.serialRef || `PLV-${entry.id.slice(-4)}`;
+        const existingIdx = updatedLedger.findIndex(
+          (tx) => tx.id === txId || (tx.serialRef === voucherNum && tx.partyType === 'partner')
+        );
+
+        const category = entry.category || (entry.type === 'Settlement' ? 'Partner Dividend' : 'Machinery Maintenance & Spares');
+        const party = entry.type === 'Settlement'
+          ? `${entry.payer || 'Karan'} → ${entry.receiver || 'Jayeshbhai'} (50/50 Settlement)`
+          : `${entry.payee || 'Partner'} (50/50 Partner Share)`;
+
+        const syncTx: LedgerTransaction = {
+          id: txId,
+          serialRef: voucherNum,
+          date: entry.date || new Date().toISOString().split('T')[0],
+          type: entry.type === 'Settlement' ? 'TRANSFER' : 'EXPENSE',
+          category,
+          partyName: party,
+          partyType: 'partner',
+          machineId: entry.machineId,
+          amount: Number(entry.amount) || 0,
+          paymentMode: (entry.paymentMethod as any) || 'UPI',
+          referenceNo: entry.referenceNo || voucherNum,
+          narration: entry.narration || `50/50 Partnership: ${entry.description || ''}${entry.remarks ? ` (${entry.remarks})` : ''}`,
+          lineItems: entry.lineItems,
+          isVerified: true,
+          voucherUrl: entry.receipt || undefined,
+          voucherType: entry.receiptType || undefined,
+          voucherName: entry.receiptName || undefined,
+          voucherSize: entry.receiptSize || undefined,
+        };
+
+        if (existingIdx >= 0) {
+          updatedLedger[existingIdx] = { ...updatedLedger[existingIdx], ...syncTx };
+        } else {
+          updatedLedger = [syncTx, ...updatedLedger];
+        }
+      });
+
+      return {
+        ...prev,
+        partnershipLedger: entries,
+        ledger: updatedLedger,
+      };
+    });
   };
 
   // Company Settings & Security Update
@@ -1578,6 +1686,11 @@ export const App: React.FC = () => {
           icon: BookOpen,
         },
         {
+          id: '50_50_partnership',
+          label: lang === 'gu' ? '૫૦/૫૦ ભાગીદારી ખાતાવહી (કેશ ફ્લો)' : lang === 'hi' ? '50/50 साझेदारी बही (कैश फ्लो)' : '50/50 Partnership (Cash Flow)',
+          icon: Scale,
+        },
+        {
           id: 'contracts',
           label: getTranslation(lang, 'contracts'),
           icon: Building,
@@ -1604,7 +1717,7 @@ export const App: React.FC = () => {
       items: [
         {
           id: 'loans_equity',
-          label: lang === 'gu' ? 'લોન, EMI અને ભાગીદારી' : lang === 'hi' ? 'लोन, EMI व साझेदारी' : 'Loans, EMI & Partner Hub',
+          label: lang === 'gu' ? 'મશીનરી લોન, EMI અને મૂડી હબ' : lang === 'hi' ? 'मशीनरी ऋण, EMI व पूंजी' : 'Machinery Loans, EMI & Capital Hub',
           icon: Landmark,
         },
       ],
@@ -1689,7 +1802,7 @@ export const App: React.FC = () => {
             />
           )}
 
-          {activeTab === 'ledger' && (
+          {(activeTab === 'ledger' || activeTab === '50_50_partnership' || activeTab === 'partnership' || activeTab === 'partnership_ledger') && (
             <MasterLedger
               ledger={data.ledger}
               machines={data.machines}
@@ -1708,6 +1821,18 @@ export const App: React.FC = () => {
               onViewReceipt={(tx) => setSelectedVoucherForReceipt(tx)}
               globalSearch={globalSearch}
               pendingAction={pendingAction}
+              partnershipLedger={data.partnershipLedger || []}
+              onSavePartnershipLedger={handleSavePartnershipLedger}
+              partnerMaintenanceExpenses={data.partnerMaintenanceExpenses || []}
+              onAddPartnerMaintenanceExpense={handleAddPartnerMaintenanceExpense}
+              onUpdatePartnerMaintenanceExpense={handleUpdatePartnerMaintenanceExpense}
+              onDeletePartnerMaintenanceExpense={handleDeletePartnerMaintenanceExpense}
+              onSettlePartnerSplit={handleSettlePartnerSplit}
+              initialScope={
+                activeTab === '50_50_partnership' || activeTab === 'partnership' || activeTab === 'partnership_ledger'
+                  ? 'PARTNERSHIP_50_50'
+                  : ledgerInitialScope
+              }
             />
           )}
 
@@ -1820,6 +1945,13 @@ export const App: React.FC = () => {
               onSettlePartnerSplit={handleSettlePartnerSplit}
               partnershipLedger={data.partnershipLedger || []}
               onSavePartnershipLedger={handleSavePartnershipLedger}
+              onNavigateToMasterCashFlow={() => {
+                setLedgerInitialScope('PARTNERSHIP_50_50');
+                setActiveTab('50_50_partnership');
+              }}
+              contracts={data.contracts || []}
+              ledger={data.ledger || []}
+              hmrLogs={data.hmrLogs || []}
             />
           )}
 

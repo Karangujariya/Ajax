@@ -56,7 +56,11 @@ export const Navbar: React.FC<Props> = ({
       case 'fleet':
         return currentLang === 'gu' ? 'મશીનરી કાફલો' : currentLang === 'hi' ? 'मशीनरी फ्लीट' : 'Fleet Assets';
       case 'ledger':
-        return currentLang === 'gu' ? 'મુખ્ય ખાતાવહી' : currentLang === 'hi' ? 'मास्टर रोकड़ बही' : 'Cashbook Ledger';
+        return currentLang === 'gu' ? 'માસ્ટર કેશ ફ્લો / ખાતાવહી' : currentLang === 'hi' ? 'मास्टर रोकड़ बही / कैश फ्लो' : 'Master Cash Flow & Ledger';
+      case 'partnership':
+      case '50_50_partnership':
+      case 'partnership_ledger':
+        return currentLang === 'gu' ? '૫૦/૫૦ ભાગીદારી' : currentLang === 'hi' ? '50/50 साझेदारी' : '50/50 Partnership';
       case 'contracts':
         return currentLang === 'gu' ? 'કરાર અને બિલિંગ' : currentLang === 'hi' ? 'अनुबंध व चालान' : 'Contracts & Invoices';
       case 'vault':
@@ -69,7 +73,7 @@ export const Navbar: React.FC<Props> = ({
         return currentLang === 'gu' ? 'પ્રોજેક્ટ બજેટિંગ' : currentLang === 'hi' ? 'परियोजना बजट' : 'Project Budgeting';
       case 'emi_ledger':
       case 'loans_equity':
-        return currentLang === 'gu' ? 'લોન, EMI અને ભાગીદારી' : currentLang === 'hi' ? 'लोन, EMI व साझेदारी' : 'Loans, EMI & Partner Hub';
+        return currentLang === 'gu' ? 'મશીનરી લોન અને EMI હબ' : currentLang === 'hi' ? 'मशीनरी ऋण व EMI' : 'Machinery Loans & EMI Hub';
       case 'settings':
         return currentLang === 'gu' ? 'કંપની સેટિંગ્સ' : currentLang === 'hi' ? 'कंपनी सेटिंग्स' : 'Enterprise Settings';
       default:
@@ -109,40 +113,24 @@ export const Navbar: React.FC<Props> = ({
 
   return (
     <header className="sticky top-0 z-40 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shrink-0 shadow-sm print:hidden transition-colors">
-      <div className="h-16 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
+      <div className="h-16 px-3 sm:px-5 flex items-center justify-between gap-3">
         
-        {/* Universal Native Mobile App Bar */}
-        <div className="flex items-center justify-between w-full gap-2">
-          {/* Left: Drawer Toggle + Company Logo */}
-          <div className="flex items-center gap-2 shrink-0">
-            {onOpenDrawer && (
-              <button
-                type="button"
-                onClick={onOpenDrawer}
-                aria-label="Open Navigation Menu"
-                className="w-10 h-10 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition active:scale-95 flex items-center justify-center shrink-0 border border-slate-200/80 dark:border-slate-800"
-                title="Open Navigation Menu"
-              >
-                <Menu className="w-5 h-5 text-slate-700 dark:text-slate-200 stroke-[2.2]" />
-              </button>
-            )}
-
-            <button
-              onClick={onOpenBranding}
-              className="flex items-center gap-1.5 text-left active:scale-95 transition"
-              title="Company Branding & Profile"
-            >
-              <PrintableCompanyLogo
-                logoUrl={settings.logoUrl}
-                alt="Logo"
-                className="w-8 h-8 rounded-lg bg-white dark:bg-slate-800 p-0.5 border border-slate-200 dark:border-slate-700 shadow-sm shrink-0"
-                fallbackVariant="badge"
-              />
-            </button>
-          </div>
-
-          {/* Center: Current Screen Title (Native Mobile Header) */}
-          <div className="min-w-0 flex-1 text-center px-1">
+        {/* Left: Brand Identity & Active Screen Title */}
+        <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            onClick={onOpenBranding}
+            className="flex items-center gap-2 text-left active:scale-95 transition shrink-0"
+            title="Company Branding & Profile"
+          >
+            <PrintableCompanyLogo
+              logoUrl={settings.logoUrl}
+              alt="Logo"
+              className="w-9 h-9 rounded-xl bg-white dark:bg-slate-800 p-0.5 border border-slate-200 dark:border-slate-700 shadow-xs shrink-0"
+              fallbackVariant="badge"
+            />
+          </button>
+          
+          <div className="min-w-0">
             <h1 className="text-sm font-extrabold text-slate-900 dark:text-white leading-tight truncate">
               {getScreenTitle(activeTab, lang)}
             </h1>
@@ -150,31 +138,40 @@ export const Navbar: React.FC<Props> = ({
               {settings.companyName || 'Adrino'}
             </p>
           </div>
+        </div>
 
-          {/* Right: Language Cycle + Search Toggle + PWA */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={cycleLanguage}
-              className="h-9 px-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-bold text-xs active:scale-95 transition flex items-center gap-1"
-              title="Switch Language (English / ગુજરાતી / हिंदी)"
-            >
-              <span className="text-[10px] font-black uppercase text-orange-500">
-                {lang === 'gu' ? 'ગુજ' : lang === 'hi' ? 'हिं' : 'EN'}
-              </span>
-            </button>
+        {/* Right: Consolidated Single Menu Bar */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={cycleLanguage}
+            className="h-9 px-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 font-bold text-xs active:scale-95 transition flex items-center gap-1"
+            title="Switch Language (English / ગુજરાતી / हिंदी)"
+          >
+            <span className="text-[10px] font-black uppercase text-orange-500">
+              {lang === 'gu' ? 'ગુજ' : lang === 'hi' ? 'हिં' : 'EN'}
+            </span>
+          </button>
 
-            <button
-              onClick={() => setShowMobileSearch(!showMobileSearch)}
-              aria-label="Search ERP"
-              className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 active:scale-95 transition flex items-center justify-center"
-              title="Search ERP"
-            >
-              <Search className="w-4 h-4" />
-            </button>
+          <button
+            onClick={() => setShowMobileSearch(!showMobileSearch)}
+            aria-label="Search ERP"
+            className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 active:scale-95 transition flex items-center justify-center"
+            title="Search ERP"
+          >
+            <Search className="w-4 h-4" />
+          </button>
 
-            <PWAInstallButton lang={lang} />
-          </div>
+          <button
+            onClick={onOpenBranding}
+            aria-label="Enterprise Settings"
+            className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 active:scale-95 transition flex items-center justify-center"
+            title="Enterprise Settings & Security"
+          >
+            <Settings className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+          </button>
+
+          <PWAInstallButton lang={lang} />
         </div>
 
       </div>
