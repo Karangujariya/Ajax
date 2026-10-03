@@ -41,6 +41,7 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   Printer,
+  Pencil,
   Share2,
   Filter,
   X,
@@ -141,6 +142,7 @@ export const MasterLedger: React.FC<Props> = ({
 
   // Modal & Print States
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingTransaction, setEditingTransaction] = useState<LedgerTransaction | null>(null);
   const [isVoucherPrintModalOpen, setIsVoucherPrintModalOpen] = useState(false);
   const [selectedVoucherForPrint, setSelectedVoucherForPrint] = useState<LedgerTransaction | null>(null);
   const [isExportingVoucherPdf, setIsExportingVoucherPdf] = useState(false);
@@ -824,10 +826,32 @@ export const MasterLedger: React.FC<Props> = ({
     partners,
   ]);
 
-  // Compute live scope metrics
+  // Compute live scope metrics (Chronological for balance, Newest first for display)
   const transactionsWithRunningBalance = useMemo(() => {
-    // Sort chronologically for running balance
-    const sorted = [...scopedLedger].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+    // Helper to safely extract timestamp for deterministic sort
+    const getTxTimestamp = (tx: any): number => {
+      if (tx?.createdAt) {
+        const t = new Date(tx.createdAt).getTime();
+        if (!isNaN(t) && t > 0) return t;
+      }
+      const digits = String(tx?.id || '').replace(/\D/g, '');
+      if (digits.length >= 10) {
+        const n = Number(digits.slice(0, 13));
+        if (!isNaN(n) && n > 1000000000) return n;
+      }
+      return 0;
+    };
+
+    // Sort chronologically for running balance (older items first)
+    const sorted = [...scopedLedger].sort((a, b) => {
+      const timeA = new Date(a.date).getTime() || 0;
+      const timeB = new Date(b.date).getTime() || 0;
+      if (timeA !== timeB) return timeA - timeB;
+      const subTimeA = getTxTimestamp(a);
+      const subTimeB = getTxTimestamp(b);
+      if (subTimeA !== subTimeB) return subTimeA - subTimeB;
+      return (a.id || '').localeCompare(b.id || '');
+    });
     let currentBalance = 0;
     const mapped = sorted.map((tx) => {
       let computedDebit = 0; // Outflow (Expense) in this dropdown terminology
@@ -1015,6 +1039,7 @@ export const MasterLedger: React.FC<Props> = ({
       }
     }
 
+    setEditingTransaction(null);
     setFormData({
       serialRef: nextSerial,
       date: new Date().toISOString().split('T')[0],
@@ -1036,10 +1061,35 @@ export const MasterLedger: React.FC<Props> = ({
     setIsModalOpen(true);
   };
 
+  const handleOpenEdit = (tx: LedgerTransaction) => {
+    setEditingTransaction(tx);
+    setFormData({
+      serialRef: tx.serialRef || '',
+      date: tx.date || new Date().toISOString().split('T')[0],
+      type: tx.type || 'EXPENSE',
+      category: tx.category || 'Machinery Maintenance & Spares',
+      partyName: tx.partyName || '',
+      machineId: tx.machineId || '',
+      amount: tx.amount || 0,
+      paymentMode: tx.paymentMode || 'Bank Transfer (NEFT/RTGS)',
+      referenceNo: tx.referenceNo || '',
+      narration: tx.narration || '',
+      isVerified: tx.isVerified ?? true,
+      voucherUrl: tx.voucherUrl,
+      voucherName: tx.voucherName,
+      voucherType: tx.voucherType,
+      voucherSize: tx.voucherSize,
+    });
+    setLineItems(tx.lineItems || []);
+    setIsModalOpen(true);
+  };
+
   useEffect(() => {
     if (!pendingAction) return;
     if (pendingAction.action === 'new_voucher' || pendingAction.action === 'new_expense' || pendingAction.action === 'new_income') {
       handleOpenAdd();
+    } else if (pendingAction.action === 'edit_transaction' && (pendingAction as any).transaction) {
+      handleOpenEdit((pendingAction as any).transaction);
     }
   }, [pendingAction]);
 
@@ -1050,8 +1100,68 @@ export const MasterLedger: React.FC<Props> = ({
       return;
     }
 
+    if (editingTransaction) {
+      const updatedTx: LedgerTransaction = {
+        ...editingTransaction,
+        serialRef: formData.serialRef || editingTransaction.serialRef,
+        date: formData.date || editingTransaction.date,
+        type: (formData.type as any) || editingTransaction.type,
+        category: (formData.category as any) || editingTransaction.category,
+        partyName: formData.partyName || editingTransaction.partyName,
+        machineId: formData.machineId || undefined,
+        amount: Number(formData.amount),
+        paymentMode: (formData.paymentMode as any) || editingTransaction.paymentMode,
+        referenceNo: formData.referenceNo,
+        narration: formData.narration || '',
+        isVerified: formData.isVerified ?? true,
+        lineItems: lineItems.length > 0 ? lineItems : undefined,
+        voucherUrl: formData.voucherUrl,
+        voucherName: formData.voucherName,
+        voucherType: formData.voucherType,
+        voucherSize: formData.voucherSize,
+      };
+
+      if (onUpdateTransaction) {
+        onUpdateTransaction(updatedTx);
+      }
+
+      // If linked to 50/50 partnership ledger, synchronize changes
+      if (onSavePartnershipLedger && partnershipLedger && partnershipLedger.length > 0) {
+        const matchingIdx = partnershipLedger.findIndex(
+          (p) =>
+            p.id === updatedTx.id ||
+            `tx-plv-${p.id}` === updatedTx.id ||
+            p.masterLedgerTxId === updatedTx.id ||
+            (p.serialRef && p.serialRef.toLowerCase() === (updatedTx.serialRef || '').toLowerCase())
+        );
+        if (matchingIdx >= 0) {
+          const updatedPartnership = [...partnershipLedger];
+          const matched = updatedPartnership[matchingIdx];
+          updatedPartnership[matchingIdx] = {
+            ...matched,
+            amount: Number(formData.amount),
+            date: formData.date,
+            description: formData.narration || matched.description,
+            category: formData.category,
+            paymentMethod: formData.paymentMode,
+            referenceNo: formData.referenceNo,
+            receipt: formData.voucherUrl || matched.receipt,
+            receiptName: formData.voucherName || matched.receiptName,
+            receiptType: formData.voucherType || matched.receiptType,
+            receiptSize: formData.voucherSize || matched.receiptSize,
+          };
+          onSavePartnershipLedger(updatedPartnership);
+        }
+      }
+
+      setIsModalOpen(false);
+      setEditingTransaction(null);
+      return;
+    }
+
     const newTx: LedgerTransaction = {
       id: `tx-${Date.now()}`,
+      createdAt: new Date().toISOString(),
       serialRef:
         formData.serialRef ||
         generateSerialRef(ledger.length, formData.date || new Date().toISOString()),
@@ -1074,6 +1184,7 @@ export const MasterLedger: React.FC<Props> = ({
 
     onAddTransaction(newTx);
     setIsModalOpen(false);
+    setEditingTransaction(null);
     
     // Auto-open voucher print receipt after generating
     if (onViewReceipt) {
@@ -2199,10 +2310,10 @@ _Adrino ERP Master Accounting Cashbook_`;
                       </div>
 
                       {/* Touch-Friendly Action Button Bar (Min 44px Height Each) */}
-                      <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+                      <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-slate-200 dark:border-slate-700">
                         <button
                           onClick={() => onToggleVerify(tx.id)}
-                          className={`min-h-[44px] px-2 py-2 rounded-xl border text-xs font-extrabold flex flex-col items-center justify-center gap-1 transition ${
+                          className={`min-h-[44px] px-1 py-2 rounded-xl border text-[10px] font-extrabold flex flex-col items-center justify-center gap-1 transition ${
                             tx.isVerified
                               ? 'bg-emerald-600 text-white border-emerald-600'
                               : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300'
@@ -2221,7 +2332,7 @@ _Adrino ERP Master Accounting Cashbook_`;
                               setIsVoucherPrintModalOpen(true);
                             }
                           }}
-                          className="min-h-[44px] px-2 py-2 rounded-xl bg-orange-500 text-white font-extrabold text-xs flex flex-col items-center justify-center gap-1 shadow transition active:scale-95"
+                          className="min-h-[44px] px-1 py-2 rounded-xl bg-orange-500 text-white font-extrabold text-[10px] flex flex-col items-center justify-center gap-1 shadow transition active:scale-95"
                           title="Print Receipt Voucher"
                         >
                           <Printer className="w-4 h-4" />
@@ -2229,10 +2340,19 @@ _Adrino ERP Master Accounting Cashbook_`;
                         </button>
 
                         <button
+                          onClick={() => handleOpenEdit(tx)}
+                          className="min-h-[44px] px-1 py-2 rounded-xl bg-blue-600 text-white font-extrabold text-[10px] flex flex-col items-center justify-center gap-1 shadow transition active:scale-95"
+                          title="Edit Voucher / Receipt"
+                        >
+                          <Pencil className="w-4 h-4" />
+                          <span>{lang === 'gu' ? 'સુધારો' : 'Edit'}</span>
+                        </button>
+
+                        <button
                           onClick={() => {
                             setDeleteTargetTx(tx);
                           }}
-                          className="min-h-[44px] px-2 py-2 rounded-xl bg-rose-600 text-white font-extrabold text-xs flex flex-col items-center justify-center gap-1 shadow transition active:scale-95"
+                          className="min-h-[44px] px-1 py-2 rounded-xl bg-rose-600 text-white font-extrabold text-[10px] flex flex-col items-center justify-center gap-1 shadow transition active:scale-95"
                         >
                           <X className="w-4 h-4" />
                           <span>{t(lang, 'DELETE')}</span>
@@ -2445,6 +2565,14 @@ _Adrino ERP Master Accounting Cashbook_`;
                           >
                             <Printer className="w-3.5 h-3.5" />
                             <span>{lang === 'gu' ? 'પ્રિન્ટ' : 'Print'}</span>
+                          </button>
+                          <button
+                            onClick={() => handleOpenEdit(tx)}
+                            className="px-2.5 py-1 rounded-xl bg-blue-500/10 hover:bg-blue-600 text-blue-600 hover:text-white transition font-bold text-xs flex items-center gap-1 shadow-2xs"
+                            title={lang === 'gu' ? 'વાઉચર સુધારો (Edit)' : 'Edit Voucher / Receipt'}
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>{lang === 'gu' ? 'સુધારો' : 'Edit'}</span>
                           </button>
                           {onUpdateTransaction && (
                             <button
@@ -2892,6 +3020,18 @@ _Adrino ERP Master Accounting Cashbook_`;
                 className="px-4 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
               >
                 Close
+              </button>
+              <button
+                onClick={() => {
+                  const tx = selectedVoucherForPrint;
+                  setIsVoucherPrintModalOpen(false);
+                  handleOpenEdit(tx);
+                }}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow transition"
+                title="Edit this voucher"
+              >
+                <Pencil className="w-4 h-4" />
+                <span>{lang === 'gu' ? 'વાઉચર સુધારો' : 'Edit Voucher'}</span>
               </button>
               <button
                 onClick={handleSaveVoucherPdf}

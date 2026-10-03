@@ -22,6 +22,7 @@ import {
   ZoomOut,
   Scale,
   Loader2,
+  Pencil,
   FileSpreadsheet,
   Sparkles,
 } from 'lucide-react';
@@ -39,6 +40,7 @@ interface Props {
   lang: Language;
   contracts?: ClientRentalContract[];
   machines?: MachineAsset[];
+  onEdit?: (tx: LedgerTransaction) => void;
 }
 
 export const PaymentReceiptModal: React.FC<Props> = ({
@@ -49,6 +51,7 @@ export const PaymentReceiptModal: React.FC<Props> = ({
   lang,
   contracts = [],
   machines = [],
+  onEdit,
 }) => {
   const effectiveLang = lang || getActiveLanguage();
   const [copied, setCopied] = useState(false);
@@ -271,6 +274,22 @@ _Adrino Heavy Machinery ERP • Official Accounting Receipt_`;
               {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copied ? 'Copied' : 'Copy'}</span>
             </button>
+
+            {/* Edit Receipt */}
+            {onEdit && transaction && (
+              <button
+                onClick={() => {
+                  const tx = transaction;
+                  onClose();
+                  onEdit(tx);
+                }}
+                className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition shadow-sm active:scale-95"
+                title="Edit this receipt"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{effectiveLang === 'gu' ? 'સુધારો' : 'Edit'}</span>
+              </button>
+            )}
 
             {/* Share */}
             <button

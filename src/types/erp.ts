@@ -549,6 +549,7 @@ export interface TransactionLineItem {
 
 export interface LedgerTransaction {
   id: string;
+  createdAt?: string;
   serialRef: string; // format "# - Month - Year - Letter", e.g. "001-AUG-2026-A"
   date: string;
   type: 'INCOME' | 'EXPENSE' | 'PARTNER_DRAW' | 'TRANSFER';
@@ -751,6 +752,7 @@ export interface AssetCategoryBudget {
 
 export interface PartnershipLedgerEntry {
   id: string;
+  createdAt?: string;
   voucherNumber?: string;
   serialRef?: string;
   type: 'Expense' | 'Settlement' | 'Income';

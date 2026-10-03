@@ -12,6 +12,7 @@ import { formatCurrency, formatDate } from '../utils/formatters';
 import { PrintableCompanyLogo } from './PrintableCompanyLogo';
 import { exportElementToPdf } from '../utils/pdfExport';
 import { VoucherUploadZone } from './VoucherUploadZone';
+import { markIdAsDeleted, unmarkIdAsDeleted } from '../App';
 import { PartnerMaintenanceSplitManager } from './PartnerMaintenanceSplitManager';
 import { PartnershipWhatsAppVoucherModal } from './PartnershipWhatsAppVoucherModal';
 import { 
@@ -225,7 +226,7 @@ export const PartnershipLedgerView: React.FC<Props> = ({
 
   // Sync prop changes
   useEffect(() => {
-    if (propEntries !== undefined && propEntries.length > 0) {
+    if (propEntries !== undefined) {
       setEntries(propEntries);
     }
   }, [propEntries]);
@@ -350,9 +351,30 @@ export const PartnershipLedgerView: React.FC<Props> = ({
 
   const importFileRef = useRef<HTMLInputElement | null>(null);
 
-  // Sorted and Calculated Ledger Entries
+  // Sorted and Calculated Ledger Entries (Chronological for balance, Newest First for display)
   const { sortedEntries, stats, settlementStatus, draftCount, approvedCount } = useMemo(() => {
-    const sorted = [...entries].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+    const getEntryTimestamp = (item: any): number => {
+      if (item?.createdAt) {
+        const t = new Date(item.createdAt).getTime();
+        if (!isNaN(t) && t > 0) return t;
+      }
+      const digits = String(item?.id || '').replace(/\D/g, '');
+      if (digits.length >= 10) {
+        const n = Number(digits.slice(0, 13));
+        if (!isNaN(n) && n > 1000000000) return n;
+      }
+      return 0;
+    };
+
+    const sorted = [...entries].sort((a, b) => {
+      const timeA = new Date(a.date).getTime() || 0;
+      const timeB = new Date(b.date).getTime() || 0;
+      if (timeA !== timeB) return timeA - timeB;
+      const idA = getEntryTimestamp(a);
+      const idB = getEntryTimestamp(b);
+      if (idA !== idB) return idA - idB;
+      return (a.id || '').localeCompare(b.id || '');
+    });
 
     let runningKaran = 0;
     let runningJayesh = 0;
@@ -416,8 +438,11 @@ export const PartnershipLedgerView: React.FC<Props> = ({
     const diff = runningKaran - runningJayesh;
     const settlementDue = Math.abs(diff) / 2;
 
+    // Display NEWEST VOUCHERS FIRST AT THE TOP, older vouchers down below
+    const displayList = [...computedList].reverse();
+
     return {
-      sortedEntries: computedList,
+      sortedEntries: displayList,
       stats: {
         totalJoint,
         target50,
@@ -596,6 +621,7 @@ export const PartnershipLedgerView: React.FC<Props> = ({
       // Create new voucher
       const newEntry: PartnershipLedgerEntry = {
         id: Date.now().toString(),
+        createdAt: new Date().toISOString(),
         serialRef: voucherForm.serialRef,
         voucherNumber: voucherForm.serialRef,
         type: voucherForm.type,
@@ -620,7 +646,8 @@ export const PartnershipLedgerView: React.FC<Props> = ({
         remarks: voucherForm.remarks.trim(),
         syncedToMasterLedger: voucherForm.syncToMasterLedger
       };
-      updateEntries([...entries, newEntry]);
+      unmarkIdAsDeleted(newEntry.id);
+      updateEntries([newEntry, ...entries]);
     }
 
     setIsVoucherModalOpen(false);
@@ -656,6 +683,7 @@ export const PartnershipLedgerView: React.FC<Props> = ({
           ? 'શું તમે ખરેખર આ વાઉચર કાઢી નાખવા માંગો છો? આ વ્યવહાર રદ થઈ જશે.'
           : 'Are you sure you want to delete this voucher? This transaction will be removed.',
       onConfirm: () => {
+        markIdAsDeleted(id);
         const filtered = entries.filter((e) => e.id !== id);
         updateEntries(filtered);
       }

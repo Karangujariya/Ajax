@@ -64,8 +64,74 @@ import {
   FolderOpen
 } from 'lucide-react';
 
+// Recursive Firestore object cleaner to remove undefined values
+function cleanForFirestore<T>(data: T): T {
+  if (data === null || data === undefined) return null as unknown as T;
+  if (Array.isArray(data)) return data.map(cleanForFirestore) as unknown as T;
+  if (typeof data === 'object') {
+    const res: any = {};
+    for (const key of Object.keys(data as object)) {
+      const val = (data as any)[key];
+      if (val !== undefined) {
+        res[key] = cleanForFirestore(val);
+      }
+    }
+    return res;
+  }
+  return data;
+}
+
 function sanitizeERPData(raw: any): ERPState {
   if (!raw || typeof raw !== 'object') return initialERPData;
+
+  const rawLedger = Array.isArray(raw.ledger) ? raw.ledger : initialERPData.ledger;
+  const rawPartnership = Array.isArray(raw.partnershipLedger)
+    ? raw.partnershipLedger
+    : (initialERPData.partnershipLedger || []);
+
+  const sanitizedLedger: LedgerTransaction[] = rawLedger.map((t: any) => ({
+    ...t,
+    id: String(t.id || `tx-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`),
+    serialRef: t.serialRef || t.voucherNumber || `VOUC-${String(t.id || '').slice(-4)}`,
+    date: t.date || new Date().toISOString().split('T')[0],
+    type: t.type || 'EXPENSE',
+    category: t.category || 'Machinery Maintenance & Spares',
+    partyName: t.partyName || 'Unknown Party',
+    partyType: t.partyType || 'vendor',
+    amount: Number(t.amount) || 0,
+    paymentMode: t.paymentMode || 'UPI',
+    referenceNo: t.referenceNo || '',
+    narration: t.narration || '',
+    isVerified: t.isVerified ?? true,
+    voucherUrl: t.voucherUrl || undefined,
+    voucherName: t.voucherName || undefined,
+    voucherType: t.voucherType || undefined,
+    voucherSize: t.voucherSize ? Number(t.voucherSize) : undefined,
+  }));
+
+  const sanitizedPartnership: PartnershipLedgerEntry[] = rawPartnership.map((e: any) => ({
+    ...e,
+    id: String(e.id || Date.now() + Math.random().toString(36).substr(2, 5)),
+    serialRef: e.serialRef || e.voucherNumber || `50-50-VOUC-${String(e.id || '').slice(-4) || '0001'}`,
+    voucherNumber: e.voucherNumber || e.serialRef || `50-50-VOUC-${String(e.id || '').slice(-4) || '0001'}`,
+    date: e.date || new Date().toISOString().split('T')[0],
+    type: e.type || 'Expense',
+    category: e.category || 'Machinery Maintenance & Spares',
+    description: e.description || e.category || '50/50 Voucher',
+    amount: Number(e.amount) || 0,
+    payee: e.payee || (e.type === 'Settlement' ? undefined : 'Karan'),
+    payer: e.payer || (e.type === 'Settlement' ? 'Jayeshbhai' : undefined),
+    receiver: e.receiver || (e.type === 'Settlement' ? 'Karan' : undefined),
+    paymentMethod: e.paymentMethod || 'UPI',
+    status: e.status || 'APPROVED',
+    remarks: e.remarks || '',
+    syncedToMasterLedger: e.syncedToMasterLedger !== false,
+    receipt: e.receipt || undefined,
+    receiptName: e.receiptName || undefined,
+    receiptType: e.receiptType || undefined,
+    receiptSize: e.receiptSize ? Number(e.receiptSize) : undefined,
+  }));
+
   return {
     settings: {
       ...initialERPData.settings,
@@ -84,10 +150,119 @@ function sanitizeERPData(raw: any): ERPState {
     partnerMaintenanceExpenses: Array.isArray(raw.partnerMaintenanceExpenses)
       ? raw.partnerMaintenanceExpenses
       : (initialERPData.partnerMaintenanceExpenses || []),
-    partnershipLedger: Array.isArray(raw.partnershipLedger)
-      ? raw.partnershipLedger
-      : (initialERPData.partnershipLedger || []),
-    ledger: Array.isArray(raw.ledger) ? raw.ledger : initialERPData.ledger,
+    partnershipLedger: sanitizedPartnership,
+    ledger: sanitizedLedger,
+  };
+}
+
+// Global Deleted IDs tracking to prevent resurrection of deleted vouchers/transactions
+export function markIdAsDeleted(id: string) {
+  try {
+    const rawDeleted = localStorage.getItem('argo_deleted_tx_ids');
+    const set = new Set<string>(rawDeleted ? JSON.parse(rawDeleted) : []);
+    set.add(id);
+    set.add(`tx-plv-${id}`);
+    set.add(`ml-imp-${id}`);
+    if (id.startsWith('tx-plv-')) set.add(id.replace('tx-plv-', ''));
+    if (id.startsWith('ml-imp-')) set.add(id.replace('ml-imp-', ''));
+    localStorage.setItem('argo_deleted_tx_ids', JSON.stringify(Array.from(set)));
+  } catch (e) {
+    console.error('Failed to mark ID as deleted:', e);
+  }
+}
+
+export function unmarkIdAsDeleted(id: string) {
+  try {
+    const rawDeleted = localStorage.getItem('argo_deleted_tx_ids');
+    if (rawDeleted) {
+      const set = new Set<string>(JSON.parse(rawDeleted));
+      set.delete(id);
+      set.delete(`tx-plv-${id}`);
+      set.delete(`ml-imp-${id}`);
+      if (id.startsWith('tx-plv-')) set.delete(id.replace('tx-plv-', ''));
+      if (id.startsWith('ml-imp-')) set.delete(id.replace('ml-imp-', ''));
+      localStorage.setItem('argo_deleted_tx_ids', JSON.stringify(Array.from(set)));
+    }
+  } catch (e) {}
+}
+
+// Smart merger that never deletes locally-created vouchers
+function mergeERPData(local: ERPState, remote: ERPState): ERPState {
+  let deletedIds = new Set<string>();
+  try {
+    const rawDeleted = localStorage.getItem('argo_deleted_tx_ids');
+    if (rawDeleted) deletedIds = new Set(JSON.parse(rawDeleted));
+  } catch (e) {}
+
+  // 1. Merge Master Ledger
+  const ledgerMap = new Map<string, LedgerTransaction>();
+  // Start with remote transactions (unless explicitly deleted by user locally)
+  remote.ledger.forEach((tx) => {
+    if (!deletedIds.has(tx.id)) {
+      ledgerMap.set(tx.id, tx);
+    }
+  });
+  // Overlay local transactions so fresh local entries/edits are preserved
+  local.ledger.forEach((tx) => {
+    if (!deletedIds.has(tx.id)) {
+      const existing = ledgerMap.get(tx.id);
+      if (existing) {
+        // Local state is authoritative on user machine
+        ledgerMap.set(tx.id, {
+          ...existing,
+          ...tx,
+          voucherUrl: tx.voucherUrl !== undefined ? tx.voucherUrl : existing.voucherUrl,
+          voucherName: tx.voucherName !== undefined ? tx.voucherName : existing.voucherName,
+        });
+      } else {
+        ledgerMap.set(tx.id, tx);
+      }
+    }
+  });
+
+  // 2. Merge Partnership Ledger
+  const partnershipMap = new Map<string, PartnershipLedgerEntry>();
+  remote.partnershipLedger.forEach((entry) => {
+    if (!deletedIds.has(entry.id)) {
+      partnershipMap.set(entry.id, entry);
+    }
+  });
+  local.partnershipLedger.forEach((entry) => {
+    if (!deletedIds.has(entry.id)) {
+      const existing = partnershipMap.get(entry.id);
+      if (existing) {
+        partnershipMap.set(entry.id, {
+          ...existing,
+          ...entry,
+          receipt: entry.receipt !== undefined ? entry.receipt : existing.receipt,
+          receiptName: entry.receiptName !== undefined ? entry.receiptName : existing.receiptName,
+        });
+      } else {
+        partnershipMap.set(entry.id, entry);
+      }
+    }
+  });
+
+  return {
+    ...remote,
+    settings: {
+      ...remote.settings,
+      ...local.settings,
+    },
+    machines: local.machines.length > 0 ? local.machines : remote.machines,
+    contracts: local.contracts.length > 0 ? local.contracts : remote.contracts,
+    invoices: local.invoices.length > 0 ? local.invoices : remote.invoices,
+    loans: local.loans.length > 0 ? local.loans : remote.loans,
+    staff: local.staff.length > 0 ? local.staff : remote.staff,
+    payroll: local.payroll.length > 0 ? local.payroll : remote.payroll,
+    advances: local.advances.length > 0 ? local.advances : remote.advances,
+    hmrLogs: local.hmrLogs.length > 0 ? local.hmrLogs : remote.hmrLogs,
+    partnerMaintenanceExpenses:
+      local.partnerMaintenanceExpenses.length > 0
+        ? local.partnerMaintenanceExpenses
+        : remote.partnerMaintenanceExpenses,
+    partnershipLedger: Array.from(partnershipMap.values()),
+    ledger: Array.from(ledgerMap.values()),
   };
 }
 
@@ -97,22 +272,58 @@ export const App: React.FC = () => {
   // Cloud Sync State
   const [data, setData] = useState<ERPState>(() => {
     try {
-      // One-time migration: wipe any cached browser entries to start completely fresh
-      const clearedFlag = localStorage.getItem('argo_erp_v2_all_cleared');
-      if (clearedFlag !== 'true') {
-        localStorage.removeItem('argo_erp_master_v1');
-        localStorage.setItem('argo_erp_v2_all_cleared', 'true');
-        return sanitizeERPData(initialERPData);
-      }
-
       const saved = localStorage.getItem('argo_erp_master_v1');
       if (saved) return sanitizeERPData(JSON.parse(saved));
-    } catch (e) { console.error('Error loading local state:', e); }
+    } catch (e) {
+      console.error('Error loading local state:', e);
+    }
     return sanitizeERPData(initialERPData);
   });
+
   const [isDataLoaded, setIsDataLoaded] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const isInitialMount = useRef(true);
+  const lastLocalWriteTimeRef = useRef<number>(0);
+
+  // Centralized immediate persist helper - writes to memory, local storage, and Firestore backend
+  const persistState = (updater: (prev: ERPState) => ERPState) => {
+    setData((prev) => {
+      const next = updater(prev);
+      lastLocalWriteTimeRef.current = Date.now();
+
+      // 1. Save synchronously to localStorage
+      try {
+        localStorage.setItem('argo_erp_master_v1', JSON.stringify(next));
+        localStorage.setItem('partnership_ledger_v1', JSON.stringify(next.partnershipLedger));
+      } catch (e) {
+        console.warn('Local storage persist note:', e);
+      }
+
+      // 2. Immediately save clean data to Firestore
+      setIsSyncing(true);
+      const cleanData = cleanForFirestore(next);
+      Promise.allSettled([
+        setDoc(doc(db, 'erp', 'master_v1'), cleanData, { merge: true }),
+        setDoc(
+          doc(db, 'erp', 'master_ledger'),
+          { ledger: cleanData.ledger, lastUpdated: Date.now() },
+          { merge: true }
+        ),
+        setDoc(
+          doc(db, 'erp', 'partnership_ledger'),
+          { partnershipLedger: cleanData.partnershipLedger, lastUpdated: Date.now() },
+          { merge: true }
+        ),
+      ])
+        .then(() => setIsSyncing(false))
+        .catch((err) => {
+          console.warn('Firestore direct write note:', err);
+          setIsSyncing(false);
+        });
+
+      return next;
+    });
+  };
 
   // Firestore Live Real-time Auto-Sync Listener
   useEffect(() => {
@@ -121,17 +332,30 @@ export const App: React.FC = () => {
       docRef,
       (snapshot) => {
         if (snapshot.exists()) {
-          const remoteData = snapshot.data() as ERPState;
-          // Ignore snapshot if it was triggered by local pending write
+          const remoteRaw = snapshot.data() as ERPState;
+          // Protect recent local writes from being overwritten
+          const timeSinceLocalWrite = Date.now() - lastLocalWriteTimeRef.current;
+          if (timeSinceLocalWrite < 3500) {
+            // Local write is actively happening or recent; do not overwrite
+            setIsDataLoaded(true);
+            setIsSyncing(false);
+            return;
+          }
+
           if (!snapshot.metadata.hasPendingWrites) {
-            setData(sanitizeERPData(remoteData));
-            try {
-              localStorage.setItem('argo_erp_master_v1', JSON.stringify(remoteData));
-            } catch (e) {}
+            const sanitizedRemote = sanitizeERPData(remoteRaw);
+            setData((prevLocal) => {
+              const merged = mergeERPData(prevLocal, sanitizedRemote);
+              try {
+                localStorage.setItem('argo_erp_master_v1', JSON.stringify(merged));
+                localStorage.setItem('partnership_ledger_v1', JSON.stringify(merged.partnershipLedger));
+              } catch (e) {}
+              return merged;
+            });
           }
         } else {
           // Initialize remote database on first connect
-          const cleanInitial = JSON.parse(JSON.stringify(sanitizeERPData(initialERPData)));
+          const cleanInitial = cleanForFirestore(sanitizeERPData(initialERPData));
           setDoc(docRef, cleanInitial, { merge: true }).catch((err) => {
             console.warn('Initial remote schema setup note:', err);
           });
@@ -147,40 +371,6 @@ export const App: React.FC = () => {
     );
     return () => unsubscribe();
   }, []);
-
-  // Auto-synchronous: automatically syncs every state change to Firestore and localStorage
-  useEffect(() => {
-    if (isInitialMount.current) {
-      isInitialMount.current = false;
-      return;
-    }
-
-    try {
-      localStorage.setItem('argo_erp_master_v1', JSON.stringify(data));
-    } catch (e) {
-      console.error('Error persisting state to localStorage:', e);
-    }
-
-    setIsSyncing(true);
-    const syncTimeout = setTimeout(() => {
-      try {
-        const cleanData = JSON.parse(JSON.stringify(data));
-        setDoc(doc(db, 'erp', 'master_v1'), cleanData, { merge: true })
-          .then(() => {
-            setIsSyncing(false);
-          })
-          .catch((err) => {
-            console.warn('Auto sync cloud note:', err);
-            setIsSyncing(false);
-          });
-      } catch (err) {
-        console.error('Auto sync serialization error:', err);
-        setIsSyncing(false);
-      }
-    }, 400);
-
-    return () => clearTimeout(syncTimeout);
-  }, [data]);
 
   // Automated Daily Cloud Backup
   useEffect(() => {
@@ -303,7 +493,7 @@ export const App: React.FC = () => {
   const [selectedInvoiceForPrint, setSelectedInvoiceForPrint] = useState<Invoice | null>(null);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState<boolean>(false);
   const [isQuickActionSheetOpen, setIsQuickActionSheetOpen] = useState<boolean>(false);
-  const [pendingAction, setPendingAction] = useState<{ action: string; timestamp: number } | null>(null);
+  const [pendingAction, setPendingAction] = useState<{ action: string; timestamp: number; transaction?: any } | null>(null);
 
   const handleUniversalAction = (actionKey: string) => {
     setPendingAction({ action: actionKey, timestamp: Date.now() });
@@ -355,28 +545,33 @@ export const App: React.FC = () => {
 
   // Handlers for Ledger
   const handleAddTransaction = (newTx: LedgerTransaction) => {
-    setData((prev) => ({
+    unmarkIdAsDeleted(newTx.id);
+    persistState((prev) => ({
       ...prev,
       ledger: [newTx, ...prev.ledger],
     }));
   };
 
   const handleUpdateTransaction = (updatedTx: LedgerTransaction) => {
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       ledger: prev.ledger.map((tx) => (tx.id === updatedTx.id ? updatedTx : tx)),
     }));
   };
 
   const handleDeleteTransaction = (id: string) => {
-    setData((prev) => ({
+    markIdAsDeleted(id);
+    persistState((prev) => ({
       ...prev,
       ledger: prev.ledger.filter((tx) => tx.id !== id),
+      partnershipLedger: (prev.partnershipLedger || []).filter(
+        (e) => e.id !== id && e.masterLedgerTxId !== id && `tx-plv-${e.id}` !== id
+      ),
     }));
   };
 
   const handleToggleVerifyTransaction = (id: string) => {
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       ledger: prev.ledger.map((tx) =>
         tx.id === id ? { ...tx, isVerified: !tx.isVerified } : tx
@@ -386,28 +581,28 @@ export const App: React.FC = () => {
 
   // Handlers for Fleet & HMR (Requirement 3 & 6: Universal Editable/Deletable)
   const handleAddMachine = (newMachine: MachineAsset) => {
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       machines: [newMachine, ...prev.machines],
     }));
   };
 
   const handleUpdateMachine = (updatedMachine: MachineAsset) => {
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       machines: prev.machines.map((m) => (m.id === updatedMachine.id ? updatedMachine : m)),
     }));
   };
 
   const handleDeleteMachine = (id: string) => {
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       machines: prev.machines.filter((m) => m.id !== id),
     }));
   };
 
   const handleAddHmrLog = (newLog: HMRFuelLog) => {
-    setData((prev) => {
+    persistState((prev) => {
       const updatedLogs = [newLog, ...prev.hmrLogs];
       let updatedLedger = prev.ledger;
 
@@ -439,14 +634,14 @@ export const App: React.FC = () => {
   };
 
   const handleUpdateHmrLog = (updatedLog: HMRFuelLog) => {
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       hmrLogs: prev.hmrLogs.map((l) => (l.id === updatedLog.id ? updatedLog : l)),
     }));
   };
 
   const handleDeleteHmrLog = (id: string) => {
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       hmrLogs: prev.hmrLogs.filter((l) => l.id !== id),
     }));
@@ -454,14 +649,14 @@ export const App: React.FC = () => {
 
   // Handlers for Contracts & Invoices
   const handleAddContract = (newContract: RentalContract) => {
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       contracts: [newContract, ...prev.contracts],
     }));
   };
 
   const handleUpdateContract = (updatedContract: RentalContract) => {
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       contracts: prev.contracts.map((c) =>
         c.id === updatedContract.id ? updatedContract : c
@@ -470,14 +665,14 @@ export const App: React.FC = () => {
   };
 
   const handleDeleteContract = (id: string) => {
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       contracts: prev.contracts.filter((c) => c.id !== id),
     }));
   };
 
   const handleAddInvoice = (newInvoice: Invoice) => {
-    setData((prev) => {
+    persistState((prev) => {
       const updatedInvoices = [newInvoice, ...prev.invoices];
       let updatedLedger = prev.ledger;
 
@@ -511,14 +706,14 @@ export const App: React.FC = () => {
   };
 
   const handleDeleteInvoice = (id: string) => {
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       invoices: prev.invoices.filter((inv) => inv.id !== id),
     }));
   };
 
   const handleToggleInvoiceStatus = (id: string) => {
-    setData((prev) => {
+    persistState((prev) => {
       let updatedLedger = prev.ledger;
       const updatedInvoices = prev.invoices.map((inv) => {
         if (inv.id === id) {
@@ -558,21 +753,21 @@ export const App: React.FC = () => {
 
   // Handlers for Staff, Advances & Systematic Payroll
   const handleAddStaff = (newStaff: StaffMember) => {
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       staff: [newStaff, ...prev.staff],
     }));
   };
 
   const handleUpdateStaff = (updatedStaff: StaffMember) => {
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       staff: prev.staff.map((s) => (s.id === updatedStaff.id ? updatedStaff : s)),
     }));
   };
 
   const handleDeleteStaff = (id: string) => {
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       staff: prev.staff.filter((s) => s.id !== id),
     }));
@@ -583,7 +778,7 @@ export const App: React.FC = () => {
     advanceAmount: number,
     advanceObj?: any
   ) => {
-    setData((prev) => {
+    persistState((prev) => {
       const target = prev.staff.find((s) => s.id === staffId);
       const staffName = target?.name || 'Staff Member';
       const nextVoucher = advanceObj?.voucherNumber || `ADV-${Date.now().toString().slice(-4)}`;
@@ -638,7 +833,7 @@ export const App: React.FC = () => {
   };
 
   const handleDeleteAdvance = (id: string) => {
-    setData((prev) => {
+    persistState((prev) => {
       const targetAdv = (prev.advances || []).find((a) => a.id === id);
       if (!targetAdv) return prev;
 
@@ -661,7 +856,7 @@ export const App: React.FC = () => {
   };
 
   const handleToggleAdvanceStatus = (id: string) => {
-    setData((prev) => {
+    persistState((prev) => {
       const updatedAdvances = (prev.advances || []).map((a) => {
         if (a.id === id) {
           const isCurrentlyRecovered = a.isDeducted || a.status === 'RECOVERED';
@@ -683,7 +878,7 @@ export const App: React.FC = () => {
   };
 
   const handleSavePayrollRecord = (record: any, advanceDeductionAmount: number) => {
-    setData((prev) => {
+    persistState((prev) => {
       const existingIdx = (prev.payroll || []).findIndex((p) => p.id === record.id);
       let updatedPayroll = [...(prev.payroll || [])];
 
@@ -775,7 +970,7 @@ export const App: React.FC = () => {
   };
 
   const handleBatchGeneratePayroll = (month: string) => {
-    setData((prev) => {
+    persistState((prev) => {
       const activeStaffList = prev.staff.filter((s) => s.status === 'active');
       const monthDate = new Date(`${month}-01`);
       const periodLabel = isNaN(monthDate.getTime())
@@ -891,7 +1086,7 @@ export const App: React.FC = () => {
   };
 
   const handleTogglePayrollStatus = (id: string) => {
-    setData((prev) => {
+    persistState((prev) => {
       const payroll = [...(prev.payroll || [])];
       let updatedLedger = [...prev.ledger];
       
@@ -946,7 +1141,7 @@ export const App: React.FC = () => {
   };
 
   const handleTogglePayrollApproval = (id: string) => {
-    setData((prev) => {
+    persistState((prev) => {
       const payroll = [...(prev.payroll || [])];
       let updatedLedger = [...prev.ledger];
       
@@ -1000,7 +1195,7 @@ export const App: React.FC = () => {
   };
 
   const handleDeletePayrollRecord = (id: string) => {
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       payroll: (prev.payroll || []).filter((p) => p.id !== id),
     }));
@@ -1008,35 +1203,35 @@ export const App: React.FC = () => {
 
   // Handlers for Loans, EMIs & Equity
   const handleAddLoan = (newLoan: AssetLoan) => {
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       loans: [newLoan, ...prev.loans],
     }));
   };
 
   const handleUpdateLoan = (updatedLoan: AssetLoan) => {
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       loans: prev.loans.map((l) => (l.id === updatedLoan.id ? updatedLoan : l)),
     }));
   };
 
   const handleDeleteLoan = (id: string) => {
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       loans: prev.loans.filter((l) => l.id !== id),
     }));
   };
 
   const handleAddPartner = (newPartner: PartnerEquity) => {
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       partners: [newPartner, ...prev.partners],
     }));
   };
 
   const handleDeletePartner = (id: string) => {
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       partners: prev.partners.filter((p) => p.id !== id),
     }));
@@ -1044,7 +1239,7 @@ export const App: React.FC = () => {
 
   // Record an EMI Payment (can be DRAFT or APPROVED)
   const handleRecordEmiPayment = (payment: EmiPaymentRecord, loanId: string) => {
-    setData((prev) => {
+    persistState((prev) => {
       const targetLoan = prev.loans.find((l) => l.id === loanId);
       const isDraft = payment.status === 'DRAFT';
 
@@ -1107,7 +1302,7 @@ export const App: React.FC = () => {
 
   // Update a Draft EMI Payment (or edit existing payment details and attached receipts)
   const handleUpdateEmiPayment = (updatedPayment: EmiPaymentRecord) => {
-    setData((prev) => {
+    persistState((prev) => {
       const updatedHistory = (prev.emiHistory || []).map((p) =>
         p.id === updatedPayment.id ? updatedPayment : p
       );
@@ -1144,7 +1339,7 @@ export const App: React.FC = () => {
 
   // Approve a Draft EMI Payment: updates loan balance, increments paid count, and posts to ledger
   const handleApproveEmiPayment = (paymentId: string) => {
-    setData((prev) => {
+    persistState((prev) => {
       const targetPayment = (prev.emiHistory || []).find((p) => p.id === paymentId);
       if (!targetPayment) return prev;
 
@@ -1211,7 +1406,7 @@ export const App: React.FC = () => {
 
   // Delete an EMI entry: AUTOMATICALLY reverts outstanding balance to previous status and updates ledger
   const handleDeleteEmiPayment = (paymentId: string) => {
-    setData((prev) => {
+    persistState((prev) => {
       const targetPayment = (prev.emiHistory || []).find((p) => p.id === paymentId);
       if (!targetPayment) return prev;
 
@@ -1262,7 +1457,7 @@ export const App: React.FC = () => {
   };
 
   const handleRecordPartnerDraw = (partnerId: string, amount: number) => {
-    setData((prev) => {
+    persistState((prev) => {
       const targetPartner = prev.partners.find((p) => p.id === partnerId);
       if (!targetPartner) return prev;
 
@@ -1298,7 +1493,8 @@ export const App: React.FC = () => {
 
   // Handlers for Partner Maintenance & Itemized Split-Payment Settlements
   const handleAddPartnerMaintenanceExpense = (expense: PartnerMaintenanceExpense) => {
-    setData((prev) => {
+    unmarkIdAsDeleted(expense.id);
+    persistState((prev) => {
       const updatedExpenses = [expense, ...(prev.partnerMaintenanceExpenses || [])];
 
       const maintenanceTx: LedgerTransaction = {
@@ -1329,7 +1525,7 @@ export const App: React.FC = () => {
   };
 
   const handleUpdatePartnerMaintenanceExpense = (updatedExpense: PartnerMaintenanceExpense) => {
-    setData((prev) => {
+    persistState((prev) => {
       const updatedExpenses = (prev.partnerMaintenanceExpenses || []).map((exp) =>
         exp.id === updatedExpense.id ? updatedExpense : exp
       );
@@ -1366,7 +1562,9 @@ export const App: React.FC = () => {
   };
 
   const handleDeletePartnerMaintenanceExpense = (id: string) => {
-    setData((prev) => {
+    markIdAsDeleted(id);
+    markIdAsDeleted(`tx-pmx-${id}`);
+    persistState((prev) => {
       const target = (prev.partnerMaintenanceExpenses || []).find((e) => e.id === id);
       const updatedExpenses = (prev.partnerMaintenanceExpenses || []).filter((e) => e.id !== id);
       const txId = `tx-pmx-${id}`;
@@ -1402,7 +1600,7 @@ export const App: React.FC = () => {
       notes?: string;
     }
   ) => {
-    setData((prev) => {
+    persistState((prev) => {
       const targetExp = (prev.partnerMaintenanceExpenses || []).find((e) => e.id === expenseId);
       const targetSplit = (targetExp?.splits || []).find((s) => s.id === splitId);
       const prevSettled = targetSplit?.settledAmount || 0;
@@ -1506,7 +1704,7 @@ export const App: React.FC = () => {
   };
 
   const handleSavePartnershipLedger = (entries: PartnershipLedgerEntry[]) => {
-    setData((prev) => {
+    persistState((prev) => {
       let updatedLedger = [...prev.ledger];
 
       // Set of approved entry IDs and their potential tx-plv IDs
@@ -1647,14 +1845,14 @@ export const App: React.FC = () => {
     if (!newSettings.syncThemeToCloud) {
       localStorage.setItem('argo_local_theme', newSettings.theme || 'light');
     }
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       settings: newSettings,
     }));
   };
 
   const handleUpdateBudgets = (newBudgets: AssetCategoryBudget[]) => {
-    setData((prev) => ({
+    persistState((prev) => ({
       ...prev,
       budgets: newBudgets,
     }));
@@ -1677,12 +1875,12 @@ export const App: React.FC = () => {
   };
 
   const handleImportJSON = (importedState: ERPState) => {
-    setData(importedState);
+    persistState(() => sanitizeERPData(importedState));
   };
 
   const handleFactoryReset = () => {
     if (window.confirm(lang === 'gu' ? 'શું તમે ખરેખર બધો ડેટા ડિલીટ કરવા માંગો છો?' : 'Are you sure you want to clear all data? This cannot be undone.')) {
-      setData(prev => ({
+      persistState(prev => ({
         settings: prev.settings,
         machines: [],
         hmrLogs: [],
@@ -1834,6 +2032,11 @@ export const App: React.FC = () => {
               onOpenUniversalAction={() => setIsQuickActionSheetOpen(true)}
               onSelectAction={handleUniversalAction}
               onOpenMachineQr={(mach) => setSelectedMachineForQr(mach)}
+              onViewReceipt={(tx) => setSelectedVoucherForReceipt(tx)}
+              onEditReceipt={(tx) => {
+                setActiveTab('ledger');
+                setPendingAction({ action: 'edit_transaction', transaction: tx, timestamp: Date.now() });
+              }}
             />
           )}
 
@@ -1895,12 +2098,7 @@ export const App: React.FC = () => {
               ledger={data.ledger}
               settings={data.settings}
               lang={lang}
-              onUpdateTransaction={(updated) => {
-                setData((prev) => ({
-                  ...prev,
-                  ledger: prev.ledger.map((l) => (l.id === updated.id ? updated : l)),
-                }));
-              }}
+              onUpdateTransaction={handleUpdateTransaction}
               onDeleteTransaction={handleDeleteTransaction}
             />
           )}
@@ -2047,6 +2245,11 @@ export const App: React.FC = () => {
         lang={lang}
         contracts={data.contracts}
         machines={data.machines}
+        onEdit={(tx) => {
+          setSelectedVoucherForReceipt(null);
+          setActiveTab('ledger');
+          setPendingAction({ action: 'edit_transaction', transaction: tx, timestamp: Date.now() });
+        }}
       />
 
       <InvoicePrintModal
