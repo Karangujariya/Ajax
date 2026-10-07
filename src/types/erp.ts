@@ -743,6 +743,11 @@ export interface CompanySettings {
   dividendRules?: PartnerDividendRules;
   operatorWageSettings?: OperatorWageSettings;
   taxInvoiceSettings?: TaxInvoiceSettings;
+  companyMotto?: string;
+  partner1?: string;
+  partner2?: string;
+  defaultMachine?: string;
+  defaultReg?: string;
 }
 
 export interface AssetCategoryBudget {

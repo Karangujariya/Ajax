@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { CompanySettings, Language, ERPState } from '../types/erp';
+import { initialERPData } from '../data/mockInitialData';
 import { getTranslation } from '../utils/translations';
 import { performCloudBackup, fetchCloudSnapshotsList, CloudSnapshotSummary } from '../lib/backupService';
 import { PrintableCompanyLogo } from './PrintableCompanyLogo';
@@ -2537,6 +2538,30 @@ export const SecurityBrandingModal: React.FC<Props> = ({
                         >
                           <Upload className="w-3.5 h-3.5" />
                           <span>Restore from JSON File</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                lang === 'gu'
+                                  ? 'શું તમે પ્રમાણભૂત સેમ્પલ ફ્લીટ અને ઓપરેશનલ ડેટા (ARGO 4000, કોન્ટ્રાક્ટ્સ, લોન્સ, સ્ટાફ અને વાઉચર્સ) લોડ કરવા માંગો છો?'
+                                  : 'Load standard fleet and demo operational data (ARGO 4000 mixers, client contracts, equipment loans, staff, and vouchers)?'
+                              )
+                            ) {
+                              try {
+                                localStorage.removeItem('argo_deleted_tx_ids');
+                              } catch (e) {}
+                              onImportJSON(initialERPData);
+                              alert(lang === 'gu' ? 'ડેમો ડેટા સફળતાપૂર્વક લોડ થઈ ગયો!' : 'Standard demo fleet data loaded successfully!');
+                              onClose();
+                            }
+                          }}
+                          className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs flex items-center gap-2 transition shadow-md shadow-emerald-900/20 active:scale-95"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>{lang === 'gu' ? 'સેમ્પલ ફ્લીટ ડેટા લોડ કરો (Load Demo Data)' : 'Load Standard Fleet Demo Data'}</span>
                         </button>
                       </>
                     )}

@@ -70,78 +70,11 @@ interface Props {
   pendingAction?: { action: string; timestamp: number } | null;
 }
 
+import seedData from '../data/adrinoDataSeed.json';
+
 const STORAGE_KEY = 'partnership_ledger_v1';
 
-const DEFAULT_SEEDED_ENTRIES: PartnershipLedgerEntry[] = [
-  {
-    id: "1",
-    voucherNumber: "50-50-VOUC-2026-0001",
-    serialRef: "50-50-VOUC-2026-0001",
-    type: "Expense",
-    date: "2026-10-01",
-    category: "Machinery Purchase / Capital",
-    description: "મશીન કિંમત",
-    amount: 200000.00,
-    payee: "Karan",
-    paymentMethod: "Cash",
-    status: "APPROVED",
-    syncedToMasterLedger: true,
-    receipt: null,
-    receiptType: null,
-    remarks: "મશીનરી એસેટ રોકાણ હિસ્સો"
-  },
-  {
-    id: "2",
-    voucherNumber: "50-50-VOUC-2026-0002",
-    serialRef: "50-50-VOUC-2026-0002",
-    type: "Expense",
-    date: "2026-10-01",
-    category: "Machinery Purchase / Capital",
-    description: "મશીન કિંમત",
-    amount: 100000.00,
-    payee: "Jayeshbhai",
-    paymentMethod: "Cash",
-    status: "APPROVED",
-    syncedToMasterLedger: true,
-    receipt: null,
-    receiptType: null,
-    remarks: "મશીનરી એસેટ રોકાણ હિસ્સો"
-  },
-  {
-    id: "3",
-    voucherNumber: "50-50-VOUC-2026-0003",
-    serialRef: "50-50-VOUC-2026-0003",
-    type: "Expense",
-    date: "2026-10-01",
-    category: "SBI Loan Interest",
-    description: "Sbi લોન પર વ્યાજ",
-    amount: 2878.00,
-    payee: "Karan",
-    paymentMethod: "UPI",
-    status: "APPROVED",
-    syncedToMasterLedger: true,
-    receipt: null,
-    receiptType: null,
-    remarks: "લોન EMI વ્યાજ હિસ્સો"
-  },
-  {
-    id: "4",
-    voucherNumber: "50-50-VOUC-2026-0004",
-    serialRef: "50-50-VOUC-2026-0004",
-    type: "Expense",
-    date: "2026-10-01",
-    category: "Site Travel & Food",
-    description: "ધોળકા 3 – ટ્રેન ટિકિટ + સ્ટેમ્પ",
-    amount: 541.00,
-    payee: "Karan",
-    paymentMethod: "UPI",
-    status: "APPROVED",
-    syncedToMasterLedger: true,
-    receipt: null,
-    receiptType: null,
-    remarks: "સાઇટ વિઝિટ ખર્ચ"
-  }
-];
+const DEFAULT_SEEDED_ENTRIES: PartnershipLedgerEntry[] = seedData.data as any;
 
 const STANDARD_CATEGORIES = [
   { value: 'Machinery Maintenance & Spares', gu: 'મશીનરી મેન્ટેનન્સ અને પાર્ટ્સ', en: 'Machinery Maintenance & Spares' },
@@ -957,8 +890,16 @@ export const PartnershipLedgerView: React.FC<Props> = ({
     reader.onload = (e) => {
       try {
         const imported = JSON.parse(e.target?.result as string);
-        if (Array.isArray(imported)) {
-          updateEntries(imported);
+        const list = Array.isArray(imported)
+          ? imported
+          : Array.isArray(imported?.data)
+          ? imported.data
+          : Array.isArray(imported?.partnershipLedger)
+          ? imported.partnershipLedger
+          : null;
+
+        if (list && list.length > 0) {
+          updateEntries(list);
           alert(lang === 'gu' ? 'બેકઅપ સફળતાપૂર્વક અપલોડ થઈ ગયું છે!' : 'Backup restored successfully!');
         } else {
           alert('ફાઇલનું ફોર્મેટ અમાન્ય છે.');

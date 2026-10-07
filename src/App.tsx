@@ -84,10 +84,15 @@ function cleanForFirestore<T>(data: T): T {
 function sanitizeERPData(raw: any): ERPState {
   if (!raw || typeof raw !== 'object') return initialERPData;
 
-  const rawLedger = Array.isArray(raw.ledger) ? raw.ledger : initialERPData.ledger;
   const rawPartnership = Array.isArray(raw.partnershipLedger)
     ? raw.partnershipLedger
+    : Array.isArray(raw.data)
+    ? raw.data
     : (initialERPData.partnershipLedger || []);
+
+  const rawLedger = Array.isArray(raw.ledger) && raw.ledger.length > 0
+    ? raw.ledger
+    : (initialERPData.ledger || []);
 
   const sanitizedLedger: LedgerTransaction[] = rawLedger.map((t: any) => ({
     ...t,
@@ -132,26 +137,69 @@ function sanitizeERPData(raw: any): ERPState {
     receiptSize: e.receiptSize ? Number(e.receiptSize) : undefined,
   }));
 
+  const ledgerMap = new Map<string, LedgerTransaction>();
+  sanitizedLedger.forEach((t) => ledgerMap.set(t.id, t));
+
+  // Automatically ensure all approved partnership entries exist in master ledger
+  sanitizedPartnership.forEach((entry) => {
+    if (entry.status === 'DRAFT' || entry.syncedToMasterLedger === false) return;
+    const txId = `tx-plv-${entry.id}`;
+    if (!ledgerMap.has(txId) && !ledgerMap.has(entry.id)) {
+      const isSettlement = entry.type === 'Settlement';
+      const isIncome = entry.type === 'Income';
+      ledgerMap.set(txId, {
+        id: txId,
+        serialRef: entry.serialRef || entry.voucherNumber || `VOUC-${String(entry.id).slice(-4)}`,
+        date: entry.date,
+        type: isSettlement ? 'TRANSFER' : isIncome ? 'INCOME' : 'EXPENSE',
+        category: entry.category || 'Other Operations',
+        partyName: isSettlement
+          ? `${entry.payer || 'Karan'} → ${entry.receiver || 'Jayeshbhai'}`
+          : `${entry.payee || entry.payer || 'Partner'} (50/50 Partner Share)`,
+        partyType: 'partner',
+        amount: Number(entry.amount),
+        paymentMode: entry.paymentMethod || 'UPI',
+        referenceNo: entry.serialRef || '',
+        narration: `50/50 Partnership: ${entry.description || ''}${entry.remarks ? ` (${entry.remarks})` : ''}`,
+        isVerified: true,
+        voucherUrl: entry.receipt,
+        voucherName: entry.receiptName,
+        voucherType: entry.receiptType,
+        createdAt: new Date(entry.date).toISOString()
+      });
+    }
+  });
+
   return {
     settings: {
       ...initialERPData.settings,
       ...(raw.settings || {}),
+      companyName: raw.settings?.companyName || initialERPData.settings.companyName,
+      tagline: raw.settings?.companyTagline || raw.settings?.tagline || initialERPData.settings.tagline,
+      companyMotto: raw.settings?.companyMotto || initialERPData.settings.companyMotto || '',
+      address: raw.settings?.companyAddress || raw.settings?.address || initialERPData.settings.address,
+      phone: raw.settings?.companyPhone || raw.settings?.phone || initialERPData.settings.phone,
+      email: raw.settings?.companyEmail || raw.settings?.email || initialERPData.settings.email,
+      partner1: raw.settings?.partner1 || initialERPData.settings.partner1 || 'Karan Kumar',
+      partner2: raw.settings?.partner2 || initialERPData.settings.partner2 || 'Jayeshbhai Patel',
+      defaultMachine: raw.settings?.defaultMachine || initialERPData.settings.defaultMachine || 'ARGO 4000 #1',
+      defaultReg: raw.settings?.defaultReg || initialERPData.settings.defaultReg || 'GJ-01-CZ-4001',
     },
-    machines: Array.isArray(raw.machines) ? raw.machines : initialERPData.machines,
-    hmrLogs: Array.isArray(raw.hmrLogs) ? raw.hmrLogs : (initialERPData.hmrLogs || []),
-    staff: Array.isArray(raw.staff) ? raw.staff : initialERPData.staff,
-    payroll: Array.isArray(raw.payroll) ? raw.payroll : (initialERPData.payroll || []),
-    advances: Array.isArray(raw.advances) ? raw.advances : (initialERPData.advances || []),
-    contracts: Array.isArray(raw.contracts) ? raw.contracts : initialERPData.contracts,
-    invoices: Array.isArray(raw.invoices) ? raw.invoices : initialERPData.invoices,
-    loans: Array.isArray(raw.loans) ? raw.loans : initialERPData.loans,
-    emiHistory: Array.isArray(raw.emiHistory) ? raw.emiHistory : (initialERPData.emiHistory || []),
-    partners: Array.isArray(raw.partners) ? raw.partners : initialERPData.partners,
-    partnerMaintenanceExpenses: Array.isArray(raw.partnerMaintenanceExpenses)
+    machines: Array.isArray(raw.machines) && raw.machines.length > 0 ? raw.machines : initialERPData.machines,
+    hmrLogs: Array.isArray(raw.hmrLogs) && raw.hmrLogs.length > 0 ? raw.hmrLogs : (initialERPData.hmrLogs || []),
+    staff: Array.isArray(raw.staff) && raw.staff.length > 0 ? raw.staff : initialERPData.staff,
+    payroll: Array.isArray(raw.payroll) && raw.payroll.length > 0 ? raw.payroll : (initialERPData.payroll || []),
+    advances: Array.isArray(raw.advances) && raw.advances.length > 0 ? raw.advances : (initialERPData.advances || []),
+    contracts: Array.isArray(raw.contracts) && raw.contracts.length > 0 ? raw.contracts : initialERPData.contracts,
+    invoices: Array.isArray(raw.invoices) && raw.invoices.length > 0 ? raw.invoices : initialERPData.invoices,
+    loans: Array.isArray(raw.loans) && raw.loans.length > 0 ? raw.loans : initialERPData.loans,
+    emiHistory: Array.isArray(raw.emiHistory) && raw.emiHistory.length > 0 ? raw.emiHistory : (initialERPData.emiHistory || []),
+    partners: Array.isArray(raw.partners) && raw.partners.length > 0 ? raw.partners : initialERPData.partners,
+    partnerMaintenanceExpenses: Array.isArray(raw.partnerMaintenanceExpenses) && raw.partnerMaintenanceExpenses.length > 0
       ? raw.partnerMaintenanceExpenses
       : (initialERPData.partnerMaintenanceExpenses || []),
-    partnershipLedger: sanitizedPartnership,
-    ledger: sanitizedLedger,
+    partnershipLedger: sanitizedPartnership.length > 0 ? sanitizedPartnership : (initialERPData.partnershipLedger || []),
+    ledger: ledgerMap.size > 0 ? Array.from(ledgerMap.values()) : (initialERPData.ledger || []),
   };
 }
 
@@ -249,20 +297,22 @@ function mergeERPData(local: ERPState, remote: ERPState): ERPState {
       ...remote.settings,
       ...local.settings,
     },
-    machines: local.machines.length > 0 ? local.machines : remote.machines,
-    contracts: local.contracts.length > 0 ? local.contracts : remote.contracts,
-    invoices: local.invoices.length > 0 ? local.invoices : remote.invoices,
-    loans: local.loans.length > 0 ? local.loans : remote.loans,
-    staff: local.staff.length > 0 ? local.staff : remote.staff,
-    payroll: local.payroll.length > 0 ? local.payroll : remote.payroll,
-    advances: local.advances.length > 0 ? local.advances : remote.advances,
-    hmrLogs: local.hmrLogs.length > 0 ? local.hmrLogs : remote.hmrLogs,
+    machines: (remote.machines && remote.machines.length > 0) ? remote.machines : (local.machines && local.machines.length > 0 ? local.machines : initialERPData.machines),
+    contracts: (remote.contracts && remote.contracts.length > 0) ? remote.contracts : (local.contracts && local.contracts.length > 0 ? local.contracts : initialERPData.contracts),
+    invoices: (remote.invoices && remote.invoices.length > 0) ? remote.invoices : (local.invoices && local.invoices.length > 0 ? local.invoices : initialERPData.invoices),
+    loans: (remote.loans && remote.loans.length > 0) ? remote.loans : (local.loans && local.loans.length > 0 ? local.loans : initialERPData.loans),
+    staff: (remote.staff && remote.staff.length > 0) ? remote.staff : (local.staff && local.staff.length > 0 ? local.staff : initialERPData.staff),
+    payroll: (remote.payroll && remote.payroll.length > 0) ? remote.payroll : (local.payroll && local.payroll.length > 0 ? local.payroll : (initialERPData.payroll || [])),
+    advances: (remote.advances && remote.advances.length > 0) ? remote.advances : (local.advances && local.advances.length > 0 ? local.advances : (initialERPData.advances || [])),
+    hmrLogs: (remote.hmrLogs && remote.hmrLogs.length > 0) ? remote.hmrLogs : (local.hmrLogs && local.hmrLogs.length > 0 ? local.hmrLogs : (initialERPData.hmrLogs || [])),
+    partners: (remote.partners && remote.partners.length > 0) ? remote.partners : (local.partners && local.partners.length > 0 ? local.partners : initialERPData.partners),
+    emiHistory: (remote.emiHistory && remote.emiHistory.length > 0) ? remote.emiHistory : (local.emiHistory && local.emiHistory.length > 0 ? local.emiHistory : (initialERPData.emiHistory || [])),
     partnerMaintenanceExpenses:
-      local.partnerMaintenanceExpenses.length > 0
-        ? local.partnerMaintenanceExpenses
-        : remote.partnerMaintenanceExpenses,
-    partnershipLedger: Array.from(partnershipMap.values()),
-    ledger: Array.from(ledgerMap.values()),
+      (remote.partnerMaintenanceExpenses && remote.partnerMaintenanceExpenses.length > 0)
+        ? remote.partnerMaintenanceExpenses
+        : (local.partnerMaintenanceExpenses && local.partnerMaintenanceExpenses.length > 0 ? local.partnerMaintenanceExpenses : (initialERPData.partnerMaintenanceExpenses || [])),
+    partnershipLedger: partnershipMap.size > 0 ? Array.from(partnershipMap.values()) : (initialERPData.partnershipLedger || []),
+    ledger: ledgerMap.size > 0 ? Array.from(ledgerMap.values()) : (initialERPData.ledger || []),
   };
 }
 
@@ -273,7 +323,11 @@ export const App: React.FC = () => {
   const [data, setData] = useState<ERPState>(() => {
     try {
       const saved = localStorage.getItem('argo_erp_master_v1');
-      if (saved) return sanitizeERPData(JSON.parse(saved));
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        const sanitized = sanitizeERPData(parsed);
+        return mergeERPData(initialERPData, sanitized);
+      }
     } catch (e) {
       console.error('Error loading local state:', e);
     }
@@ -345,11 +399,21 @@ export const App: React.FC = () => {
           if (!snapshot.metadata.hasPendingWrites) {
             const sanitizedRemote = sanitizeERPData(remoteRaw);
             setData((prevLocal) => {
-              const merged = mergeERPData(prevLocal, sanitizedRemote);
+              const base = mergeERPData(initialERPData, prevLocal);
+              const merged = mergeERPData(base, sanitizedRemote);
               try {
                 localStorage.setItem('argo_erp_master_v1', JSON.stringify(merged));
                 localStorage.setItem('partnership_ledger_v1', JSON.stringify(merged.partnershipLedger));
               } catch (e) {}
+
+              // If merged dataset has more vouchers than remote has, write back to Firestore
+              if (merged.partnershipLedger.length > (sanitizedRemote.partnershipLedger || []).length) {
+                const cleanData = cleanForFirestore(merged);
+                setDoc(docRef, cleanData, { merge: true }).catch(() => {});
+                setDoc(doc(db, 'erp', 'master_ledger'), { ledger: cleanData.ledger, lastUpdated: Date.now() }, { merge: true }).catch(() => {});
+                setDoc(doc(db, 'erp', 'partnership_ledger'), { partnershipLedger: cleanData.partnershipLedger, lastUpdated: Date.now() }, { merge: true }).catch(() => {});
+              }
+
               return merged;
             });
           }
@@ -359,6 +423,8 @@ export const App: React.FC = () => {
           setDoc(docRef, cleanInitial, { merge: true }).catch((err) => {
             console.warn('Initial remote schema setup note:', err);
           });
+          setDoc(doc(db, 'erp', 'master_ledger'), { ledger: cleanInitial.ledger, lastUpdated: Date.now() }, { merge: true }).catch(() => {});
+          setDoc(doc(db, 'erp', 'partnership_ledger'), { partnershipLedger: cleanInitial.partnershipLedger, lastUpdated: Date.now() }, { merge: true }).catch(() => {});
         }
         setIsDataLoaded(true);
         setIsSyncing(false);
