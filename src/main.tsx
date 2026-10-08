@@ -32,6 +32,8 @@ class ErrorBoundary extends Component<Props, State> {
   private handleReset = () => {
     try {
       localStorage.removeItem('argo_erp_master_v1');
+      localStorage.removeItem('partnership_ledger_v1');
+      localStorage.removeItem('argo_deleted_tx_ids');
     } catch (e) {
       console.error(e);
     }

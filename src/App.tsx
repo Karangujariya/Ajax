@@ -64,21 +64,45 @@ import {
   FolderOpen
 } from 'lucide-react';
 
-// Recursive Firestore object cleaner to remove undefined values
+// Recursive Firestore object cleaner to remove undefined values and guarantee valid payloads
 function cleanForFirestore<T>(data: T): T {
   if (data === null || data === undefined) return null as unknown as T;
-  if (Array.isArray(data)) return data.map(cleanForFirestore) as unknown as T;
+  if (Array.isArray(data)) {
+    return data
+      .filter((item) => item !== undefined)
+      .map((item) => cleanForFirestore(item)) as unknown as T;
+  }
   if (typeof data === 'object') {
     const res: any = {};
     for (const key of Object.keys(data as object)) {
       const val = (data as any)[key];
       if (val !== undefined) {
-        res[key] = cleanForFirestore(val);
+        const cleaned = cleanForFirestore(val);
+        if (cleaned !== undefined) {
+          res[key] = cleaned;
+        }
       }
     }
     return res;
   }
   return data;
+}
+
+// Exception-safe Firestore document write wrapper that programmatically prevents invalid data crashes
+async function safeSetDoc(docRef: any, data: Record<string, any>, options = { merge: true }): Promise<void> {
+  try {
+    const cleaned = cleanForFirestore(data);
+    if (!cleaned || typeof cleaned !== 'object') return;
+    const sanitizedPayload: Record<string, any> = {};
+    for (const [k, v] of Object.entries(cleaned)) {
+      if (v !== undefined) {
+        sanitizedPayload[k] = v;
+      }
+    }
+    await setDoc(docRef, sanitizedPayload, options);
+  } catch (err) {
+    console.warn(`Firestore sync note (${docRef?.path || 'unknown'}):`, err);
+  }
 }
 
 function sanitizeERPData(raw: any): ERPState {
@@ -94,48 +118,61 @@ function sanitizeERPData(raw: any): ERPState {
     ? raw.ledger
     : (initialERPData.ledger || []);
 
-  const sanitizedLedger: LedgerTransaction[] = rawLedger.map((t: any) => ({
-    ...t,
-    id: String(t.id || `tx-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`),
-    serialRef: t.serialRef || t.voucherNumber || `VOUC-${String(t.id || '').slice(-4)}`,
-    date: t.date || new Date().toISOString().split('T')[0],
-    type: t.type || 'EXPENSE',
-    category: t.category || 'Machinery Maintenance & Spares',
-    partyName: t.partyName || 'Unknown Party',
-    partyType: t.partyType || 'vendor',
-    amount: Number(t.amount) || 0,
-    paymentMode: t.paymentMode || 'UPI',
-    referenceNo: t.referenceNo || '',
-    narration: t.narration || '',
-    isVerified: t.isVerified ?? true,
-    voucherUrl: t.voucherUrl || undefined,
-    voucherName: t.voucherName || undefined,
-    voucherType: t.voucherType || undefined,
-    voucherSize: t.voucherSize ? Number(t.voucherSize) : undefined,
-  }));
+  const sanitizedLedger: LedgerTransaction[] = rawLedger.map((t: any) => {
+    const tx: LedgerTransaction = {
+      ...t,
+      id: String(t.id || `tx-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`),
+      serialRef: t.serialRef || t.voucherNumber || `VOUC-${String(t.id || '').slice(-4)}`,
+      date: t.date || new Date().toISOString().split('T')[0],
+      type: t.type || 'EXPENSE',
+      category: t.category || 'Machinery Maintenance & Spares',
+      partyName: t.partyName || 'Unknown Party',
+      partyType: t.partyType || 'vendor',
+      amount: Number(t.amount) || 0,
+      paymentMode: t.paymentMode || 'UPI',
+      referenceNo: t.referenceNo || '',
+      narration: t.narration || '',
+      isVerified: t.isVerified ?? true,
+    };
+    if (t.voucherUrl) tx.voucherUrl = t.voucherUrl;
+    if (t.voucherName) tx.voucherName = t.voucherName;
+    if (t.voucherType) tx.voucherType = t.voucherType;
+    if (t.voucherSize) tx.voucherSize = Number(t.voucherSize);
+    return tx;
+  });
 
-  const sanitizedPartnership: PartnershipLedgerEntry[] = rawPartnership.map((e: any) => ({
-    ...e,
-    id: String(e.id || Date.now() + Math.random().toString(36).substr(2, 5)),
-    serialRef: e.serialRef || e.voucherNumber || `50-50-VOUC-${String(e.id || '').slice(-4) || '0001'}`,
-    voucherNumber: e.voucherNumber || e.serialRef || `50-50-VOUC-${String(e.id || '').slice(-4) || '0001'}`,
-    date: e.date || new Date().toISOString().split('T')[0],
-    type: e.type || 'Expense',
-    category: e.category || 'Machinery Maintenance & Spares',
-    description: e.description || e.category || '50/50 Voucher',
-    amount: Number(e.amount) || 0,
-    payee: e.payee || (e.type === 'Settlement' ? undefined : 'Karan'),
-    payer: e.payer || (e.type === 'Settlement' ? 'Jayeshbhai' : undefined),
-    receiver: e.receiver || (e.type === 'Settlement' ? 'Karan' : undefined),
-    paymentMethod: e.paymentMethod || 'UPI',
-    status: e.status || 'APPROVED',
-    remarks: e.remarks || '',
-    syncedToMasterLedger: e.syncedToMasterLedger !== false,
-    receipt: e.receipt || undefined,
-    receiptName: e.receiptName || undefined,
-    receiptType: e.receiptType || undefined,
-    receiptSize: e.receiptSize ? Number(e.receiptSize) : undefined,
-  }));
+  const sanitizedPartnership: PartnershipLedgerEntry[] = rawPartnership.map((e: any) => {
+    const isSettlement = e.type === 'Settlement';
+    const entry: PartnershipLedgerEntry = {
+      ...e,
+      id: String(e.id || Date.now() + Math.random().toString(36).substr(2, 5)),
+      serialRef: e.serialRef || e.voucherNumber || `50-50-VOUC-${String(e.id || '').slice(-4) || '0001'}`,
+      voucherNumber: e.voucherNumber || e.serialRef || `50-50-VOUC-${String(e.id || '').slice(-4) || '0001'}`,
+      date: e.date || new Date().toISOString().split('T')[0],
+      type: e.type || 'Expense',
+      category: e.category || 'Machinery Maintenance & Spares',
+      description: e.description || e.category || '50/50 Voucher',
+      amount: Number(e.amount) || 0,
+      paymentMethod: e.paymentMethod || 'UPI',
+      status: e.status || 'APPROVED',
+      remarks: e.remarks || '',
+      syncedToMasterLedger: e.syncedToMasterLedger !== false,
+    };
+    if (isSettlement) {
+      if (e.payer) entry.payer = e.payer;
+      else entry.payer = 'Jayeshbhai';
+      if (e.receiver) entry.receiver = e.receiver;
+      else entry.receiver = 'Karan';
+    } else {
+      if (e.payee) entry.payee = e.payee;
+      else entry.payee = 'Karan';
+    }
+    if (e.receipt) entry.receipt = e.receipt;
+    if (e.receiptName) entry.receiptName = e.receiptName;
+    if (e.receiptType) entry.receiptType = e.receiptType;
+    if (e.receiptSize) entry.receiptSize = Number(e.receiptSize);
+    return entry;
+  });
 
   const ledgerMap = new Map<string, LedgerTransaction>();
   sanitizedLedger.forEach((t) => ledgerMap.set(t.id, t));
@@ -245,14 +282,14 @@ function mergeERPData(local: ERPState, remote: ERPState): ERPState {
   // 1. Merge Master Ledger
   const ledgerMap = new Map<string, LedgerTransaction>();
   // Start with remote transactions (unless explicitly deleted by user locally)
-  remote.ledger.forEach((tx) => {
-    if (!deletedIds.has(tx.id)) {
+  (Array.isArray(remote?.ledger) ? remote.ledger : []).forEach((tx) => {
+    if (tx && tx.id && !deletedIds.has(tx.id)) {
       ledgerMap.set(tx.id, tx);
     }
   });
   // Overlay local transactions so fresh local entries/edits are preserved
-  local.ledger.forEach((tx) => {
-    if (!deletedIds.has(tx.id)) {
+  (Array.isArray(local?.ledger) ? local.ledger : []).forEach((tx) => {
+    if (tx && tx.id && !deletedIds.has(tx.id)) {
       const existing = ledgerMap.get(tx.id);
       if (existing) {
         // Local state is authoritative on user machine
@@ -270,13 +307,13 @@ function mergeERPData(local: ERPState, remote: ERPState): ERPState {
 
   // 2. Merge Partnership Ledger
   const partnershipMap = new Map<string, PartnershipLedgerEntry>();
-  remote.partnershipLedger.forEach((entry) => {
-    if (!deletedIds.has(entry.id)) {
+  (Array.isArray(remote?.partnershipLedger) ? remote.partnershipLedger : []).forEach((entry) => {
+    if (entry && entry.id && !deletedIds.has(entry.id)) {
       partnershipMap.set(entry.id, entry);
     }
   });
-  local.partnershipLedger.forEach((entry) => {
-    if (!deletedIds.has(entry.id)) {
+  (Array.isArray(local?.partnershipLedger) ? local.partnershipLedger : []).forEach((entry) => {
+    if (entry && entry.id && !deletedIds.has(entry.id)) {
       const existing = partnershipMap.get(entry.id);
       if (existing) {
         partnershipMap.set(entry.id, {
@@ -348,32 +385,40 @@ export const App: React.FC = () => {
       // 1. Save synchronously to localStorage
       try {
         localStorage.setItem('argo_erp_master_v1', JSON.stringify(next));
-        localStorage.setItem('partnership_ledger_v1', JSON.stringify(next.partnershipLedger));
+        localStorage.setItem('partnership_ledger_v1', JSON.stringify(next.partnershipLedger || []));
       } catch (e) {
         console.warn('Local storage persist note:', e);
       }
 
-      // 2. Immediately save clean data to Firestore
+      // 2. Immediately save clean data to Firestore safely
       setIsSyncing(true);
       const cleanData = cleanForFirestore(next);
+      const pLedger = Array.isArray(cleanData?.partnershipLedger)
+        ? cleanData.partnershipLedger
+        : Array.isArray(next.partnershipLedger)
+        ? cleanForFirestore(next.partnershipLedger)
+        : [];
+      const mLedger = Array.isArray(cleanData?.ledger)
+        ? cleanData.ledger
+        : Array.isArray(next.ledger)
+        ? cleanForFirestore(next.ledger)
+        : [];
+
       Promise.allSettled([
-        setDoc(doc(db, 'erp', 'master_v1'), cleanData, { merge: true }),
-        setDoc(
+        safeSetDoc(doc(db, 'erp', 'master_v1'), cleanData, { merge: true }),
+        safeSetDoc(
           doc(db, 'erp', 'master_ledger'),
-          { ledger: cleanData.ledger, lastUpdated: Date.now() },
+          { ledger: mLedger, lastUpdated: Date.now() },
           { merge: true }
         ),
-        setDoc(
+        safeSetDoc(
           doc(db, 'erp', 'partnership_ledger'),
-          { partnershipLedger: cleanData.partnershipLedger, lastUpdated: Date.now() },
+          { partnershipLedger: pLedger, lastUpdated: Date.now() },
           { merge: true }
         ),
       ])
         .then(() => setIsSyncing(false))
-        .catch((err) => {
-          console.warn('Firestore direct write note:', err);
-          setIsSyncing(false);
-        });
+        .catch(() => setIsSyncing(false));
 
       return next;
     });
@@ -403,15 +448,23 @@ export const App: React.FC = () => {
               const merged = mergeERPData(base, sanitizedRemote);
               try {
                 localStorage.setItem('argo_erp_master_v1', JSON.stringify(merged));
-                localStorage.setItem('partnership_ledger_v1', JSON.stringify(merged.partnershipLedger));
+                localStorage.setItem('partnership_ledger_v1', JSON.stringify(merged.partnershipLedger || []));
               } catch (e) {}
 
-              // If merged dataset has more vouchers than remote has, write back to Firestore
-              if (merged.partnershipLedger.length > (sanitizedRemote.partnershipLedger || []).length) {
+              // If merged dataset has more vouchers than remote has, write back to Firestore safely
+              if ((merged.partnershipLedger || []).length > (sanitizedRemote.partnershipLedger || []).length) {
                 const cleanData = cleanForFirestore(merged);
-                setDoc(docRef, cleanData, { merge: true }).catch(() => {});
-                setDoc(doc(db, 'erp', 'master_ledger'), { ledger: cleanData.ledger, lastUpdated: Date.now() }, { merge: true }).catch(() => {});
-                setDoc(doc(db, 'erp', 'partnership_ledger'), { partnershipLedger: cleanData.partnershipLedger, lastUpdated: Date.now() }, { merge: true }).catch(() => {});
+                safeSetDoc(docRef, cleanData, { merge: true });
+                safeSetDoc(
+                  doc(db, 'erp', 'master_ledger'),
+                  { ledger: cleanData?.ledger || [], lastUpdated: Date.now() },
+                  { merge: true }
+                );
+                safeSetDoc(
+                  doc(db, 'erp', 'partnership_ledger'),
+                  { partnershipLedger: cleanData?.partnershipLedger || [], lastUpdated: Date.now() },
+                  { merge: true }
+                );
               }
 
               return merged;
@@ -420,11 +473,17 @@ export const App: React.FC = () => {
         } else {
           // Initialize remote database on first connect
           const cleanInitial = cleanForFirestore(sanitizeERPData(initialERPData));
-          setDoc(docRef, cleanInitial, { merge: true }).catch((err) => {
-            console.warn('Initial remote schema setup note:', err);
-          });
-          setDoc(doc(db, 'erp', 'master_ledger'), { ledger: cleanInitial.ledger, lastUpdated: Date.now() }, { merge: true }).catch(() => {});
-          setDoc(doc(db, 'erp', 'partnership_ledger'), { partnershipLedger: cleanInitial.partnershipLedger, lastUpdated: Date.now() }, { merge: true }).catch(() => {});
+          safeSetDoc(docRef, cleanInitial, { merge: true });
+          safeSetDoc(
+            doc(db, 'erp', 'master_ledger'),
+            { ledger: cleanInitial?.ledger || [], lastUpdated: Date.now() },
+            { merge: true }
+          );
+          safeSetDoc(
+            doc(db, 'erp', 'partnership_ledger'),
+            { partnershipLedger: cleanInitial?.partnershipLedger || [], lastUpdated: Date.now() },
+            { merge: true }
+          );
         }
         setIsDataLoaded(true);
         setIsSyncing(false);
@@ -1956,7 +2015,10 @@ export const App: React.FC = () => {
         contracts: [],
         invoices: [],
         loans: [],
+        emiHistory: [],
         partners: [],
+        partnerMaintenanceExpenses: [],
+        partnershipLedger: [],
         ledger: []
       }));
     }
